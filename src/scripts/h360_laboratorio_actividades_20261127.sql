@@ -88,3 +88,19 @@ SELECT a.bloque, COUNT(*) AS activas
   FROM h360_lab_regla r JOIN h360_lab_actividad a ON a.id = r.actividad_id
  WHERE r.activo = 1
  GROUP BY a.bloque;
+
+-- ── 5. Renombre confirmado por el usuario (2026-11-27) ─────────────────────
+--
+-- En la base la actividad 10 decía «Limpieza y recolección de residuos
+-- sólidos, trampas 3 y 4». El nombre bueno, confirmado por el área, es
+-- «Desinfección de trampa 3 y 4».
+--
+-- Renombrar NO reescribe el pasado: `h360_lab_tarea.actividad_nombre` y
+-- `h360_lab_registro.actividad_nombre` guardan una COPIA del nombre, a
+-- propósito, para que una auditoría lea cada cumplimiento con el nombre que la
+-- actividad tenía ese día. Acá no hay nada que partir: se verificó que ninguna
+-- tarea y ningún registro llevan el nombre viejo, porque es semanal de sábado
+-- y el tablero solo ha generado del 25 al 27 de noviembre.
+UPDATE h360_lab_actividad
+   SET nombre = 'Desinfección de trampa 3 y 4'
+ WHERE nombre = 'Limpieza y recolección de residuos sólidos, trampas 3 y 4';
