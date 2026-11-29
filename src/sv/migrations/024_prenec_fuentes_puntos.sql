@@ -8,7 +8,8 @@
 --    SALA_VELACION y EVENTO_PUBLICO quedan inactivas a propósito: el sistema
 --    las asigna buscándolas por código y no deben elegirse a mano.
 -- 2) Puntos de atención (compartidos por todas las áreas): quedan activos
---    solo San José, Gran Colombia, Oficina Parque y Kiosco.
+--    solo San José, Gran Colombia, Oficina Parque y Kiosco (y Telemercadeo, que
+--    crea la migración 029 solo para Prenecesidad).
 -- Solo datos. Idempotente. Antes de correrla: ver el respaldo y la revisión
 -- previa en docs/superpowers/plans/2026-11-24-prenec-fuentes-puntos.md
 -- =====================================================================
@@ -59,6 +60,6 @@ ON DUPLICATE KEY UPDATE
 
 UPDATE sv_cfg_puntos_atencion
    SET punto_activo = 0
- WHERE punto_codigo NOT IN ('SJ', 'GC', 'PARQUE', 'KIOSCO');
+ WHERE punto_codigo NOT IN ('SJ', 'GC', 'PARQUE', 'KIOSCO', 'TELE'); -- TELE es de la 029: volver a correr la 024 no debe desactivarlo
 
 COMMIT;

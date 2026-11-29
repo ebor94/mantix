@@ -3,6 +3,7 @@
  * getBootstrap: carga en una sola respuesta toda la configuración requerida
  * por el frontend para operar dentro de un área específica.
  */
+const { Op } = require('sequelize');
 const { SvArea, SvGrupo, SvProducto, SvEstado, SvResultado, SvFuente, SvPunto, SvTipoEmpresa } = require('../models');
 
 async function getBootstrap(areaId) {
@@ -13,7 +14,11 @@ async function getBootstrap(areaId) {
     SvGrupo.findAll({ where: { grupo_area_id: areaId, grupo_activo: 1 }, order: [['grupo_id', 'ASC']] }),
     SvProducto.findAll({ where: { prod_area_id: areaId, prod_activo: 1 },  order: [['prod_orden_display', 'ASC'], ['prod_nombre', 'ASC']] }),
     SvFuente.findAll({ where: { fuente_area_id: areaId, fuente_activa: 1 }, order: [['fuente_orden', 'ASC']] }),
-    SvPunto.findAll({ where: { punto_activo: 1 }, order: [['punto_codigo', 'ASC']] })
+    // Un punto sin área es de todas; uno con área solo se ve en esa (migración 029).
+    SvPunto.findAll({
+      where: { punto_activo: 1, [Op.or]: [{ punto_area_id: null }, { punto_area_id: areaId }] },
+      order: [['punto_codigo', 'ASC']]
+    })
   ]);
 
   const grupoIds = grupos.map(g => g.grupo_id);
