@@ -53,8 +53,9 @@ function isoValida(a, m, d) {
 }
 
 // Fecha de Excel (Date), número de serie o texto dd/mm/aaaa → 'AAAA-MM-DD', o null.
+// Una Date del 1899 es una hora de Excel sola, no una fecha.
 function fechaIso(v) {
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : isoDeUtc(v);
+  if (v instanceof Date) return Number.isNaN(v.getTime()) || v.getUTCFullYear() === 1899 ? null : isoDeUtc(v);
   if (typeof v === 'number') {
     if (v < 20000 || v > 80000) return null;
     return isoDeUtc(new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000));
@@ -79,7 +80,10 @@ function valor(cell) {
 
 function texto(v) {
   if (v == null) return '';
-  if (v instanceof Date) return isoDeUtc(v);
+  if (v instanceof Date) {
+    // Una hora de Excel llega como Date del 1899: se devuelve HH:MM.
+    return v.getUTCFullYear() === 1899 ? `${dos(v.getUTCHours())}:${dos(v.getUTCMinutes())}` : isoDeUtc(v);
+  }
   return String(v).trim();
 }
 
@@ -89,8 +93,10 @@ function telefonos(v) {
   for (const parte of crudo.split(SEPARADORES_TELEFONO)) {
     const n = normalizar(parte);
     if (!n) continue;
-    // Dos celulares pegados sin separador.
-    const candidatos = /^\d{20}$/.test(n) ? [n.slice(0, 10), n.slice(10)] : [n];
+    // Varios celulares pegados sin separador.
+    const candidatos = /^\d+$/.test(n) && n.length > 15 && n.length % 10 === 0
+      ? n.match(/\d{10}/g)
+      : [n];
     for (const c of candidatos) if (esValido(c) && !validos.includes(c)) validos.push(c);
   }
   return { crudo, validos };

@@ -141,6 +141,18 @@ describe('leerLibro', () => {
     expect(filas.map((f) => [f.nombre, f.interes, f.proxima])).toEqual([['Ana Ruiz', 'SN', '2026-11-30'], ['Beto', '', null]]);
     expect(incidencias).toEqual([{ hoja: '28 DE NOVIEMBRE', fila: 7, tipo: 'aviso', mensaje: 'próxima gestión no se pudo leer: mañana' }]);
   });
+
+  it('la columna HORA lee horas de Excel como HH:MM y una hora en PROXIMA GESTION es un aviso', async () => {
+    const wb = new ExcelJS.Workbook();
+    hojaPlantilla(wb, '28 DE NOVIEMBRE', [
+      { nombre: 'Ana', tel: '3001234567', hora: new Date(Date.UTC(1899, 11, 30, 10, 31)) },
+      { nombre: 'Beto', tel: '3109998877', proxima: new Date(Date.UTC(1899, 11, 30, 9, 0)) }
+    ]);
+    const { filas, incidencias } = await leerLibro(await enBuffer(wb), LIBRO);
+    expect(filas[0].hora).toBe('10:31');
+    expect(filas[1].proxima).toBeNull();
+    expect(incidencias).toEqual([{ hoja: '28 DE NOVIEMBRE', fila: 7, tipo: 'aviso', mensaje: 'próxima gestión no se pudo leer: 09:00' }]);
+  });
 });
 
 describe('fechaIso', () => {
@@ -149,6 +161,7 @@ describe('fechaIso', () => {
     [46353, '2026-11-27'],
     ['5/1/2026', '2026-01-05'],
     ['30-11-2026', '2026-11-30'],
+    [new Date(Date.UTC(1899, 11, 30, 10, 31)), null],
     ['31/02/2026', null],
     ['mañana', null],
     [null, null]
@@ -161,6 +174,7 @@ describe('telefonos', () => {
     ['3001234567  -  3101234567', ['3001234567', '3101234567']],
     ['607-5712345', ['6075712345']],
     ['30012345673101234567', ['3001234567', '3101234567']],
+    ['3001234567 3101234567 3201234567', ['3001234567', '3101234567', '3201234567']],
     ['+57 300 123 4567', ['3001234567']],
     ['3001234567 y 3001234567', ['3001234567']],
     ['', []]
