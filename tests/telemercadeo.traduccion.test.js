@@ -30,6 +30,11 @@ describe('productosDeTexto', () => {
     ['Osario y Exhumacion', ['PRE-OSR', 'PRE-EXL']],
     ['Osairo', ['PRE-OSR']],
     ['Lote doble', ['PRE-LOT']],
+    ['Cremacion de restos', ['PRE-CRR']],
+    ['Servicio y cremacion de restos', ['PRE-SOL-01', 'PRE-CRR']],
+    ['servicio exequial cremacion uso temporal, exhumacion cremacion de restos cenizario doble', ['PRE-SCR-01', 'PRE-EXL', 'PRE-CRR', 'PRE-CNZ']],
+    ['Conversion de Osario', ['PRE-CNV', 'PRE-OSR']],
+    ['Exhumacion, Osario y conversion de Osario', ['PRE-EXL', 'PRE-OSR', 'PRE-CNV']],
     ['Mantenimiento', []],
     ['', []]
   ])('%p → %p', (texto, esperado) => expect(T.productosDeTexto(texto)).toEqual(esperado));
@@ -173,6 +178,6 @@ describe('códigos de catálogo', () => {
     expect(T.CODIGOS_FUENTE).toEqual(['LISTA_TELE', 'REFERIDO', 'ENCUESTA', 'TITULO', 'BASE_EXHUMACIONES', 'OTROS']);
     expect(T.CODIGOS_PUNTO).toEqual(['GC', 'PARQUE', 'SJ']);
     expect(T.CODIGOS_PRODUCTO).toEqual(['PRE-SCR-01', 'PRE-SOL-01', 'PRE-CRR', 'PRE-CRT', 'PRE-CLM', 'PRE-CNZ',
-      'PRE-OSR', 'PRE-EXL', 'PRE-INL', 'PRE-PRR', 'PRE-UT', 'PRE-LOT']);
+      'PRE-OSR', 'PRE-EXL', 'PRE-INL', 'PRE-PRR', 'PRE-UT', 'PRE-LOT', 'PRE-CNV']);
   });
 });

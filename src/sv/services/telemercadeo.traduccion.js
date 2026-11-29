@@ -10,7 +10,7 @@ const CODIGOS_ESTADO = ['INTERESADO', 'CONTACTADO', 'DESCARTADO'];
 const CODIGOS_FUENTE = ['LISTA_TELE', 'REFERIDO', 'ENCUESTA', 'TITULO', 'BASE_EXHUMACIONES', 'OTROS'];
 const CODIGOS_PUNTO = ['GC', 'PARQUE', 'SJ'];
 const CODIGOS_PRODUCTO = ['PRE-SCR-01', 'PRE-SOL-01', 'PRE-CRR', 'PRE-CRT', 'PRE-CLM', 'PRE-CNZ',
-  'PRE-OSR', 'PRE-EXL', 'PRE-INL', 'PRE-PRR', 'PRE-UT', 'PRE-LOT'];
+  'PRE-OSR', 'PRE-EXL', 'PRE-INL', 'PRE-PRR', 'PRE-UT', 'PRE-LOT', 'PRE-CNV'];
 
 const TELE = 'LISTA_TELE';
 const soloFuente = (fuente) => ({ fuente, punto: null });
@@ -37,6 +37,8 @@ function fuenteYPunto(textoPunto) {
   return { fuente: TELE, punto: null, aviso: `punto de atención no reconocido: ${textoPunto}` };
 }
 
+const RESTOS = /crem\w*\s+de\s+restos/;
+
 // Palabras clave → productos, en el orden en que aparecen en el texto (el primero es el principal).
 function productosDeTexto(textoProducto) {
   const t = plano(textoProducto);
@@ -46,16 +48,19 @@ function productosDeTexto(textoProducto) {
     if (m) hallados.push([m.index, codigo]);
   };
   const servicio = /servic/.test(t);
-  const cremacion = /crem/.test(t);
+  // «Cremación de restos» es su propio producto: no cuenta como cremación para las demás reglas.
+  const cremacion = /crem/.test(t.replace(new RegExp(RESTOS.source, 'g'), ' '));
   const exhumacion = /exhum/.test(t);
   if (servicio) buscar(/servic/, cremacion ? 'PRE-SCR-01' : 'PRE-SOL-01');
   else if (cremacion) buscar(/crem/, exhumacion ? 'PRE-CRR' : 'PRE-CRT');
+  buscar(RESTOS, 'PRE-CRR');
   buscar(/columb/, 'PRE-CLM');
   buscar(/ceniz/, 'PRE-CNZ');
   buscar(/osa(r|ir)i?o/, 'PRE-OSR');
   buscar(/exhum/, 'PRE-EXL');
   buscar(/inhum/, 'PRE-INL');
   buscar(/pror+og/, 'PRE-PRR');
+  buscar(/convers/, 'PRE-CNV');
   buscar(/lote/, /arr?iend|arrend/.test(t) ? 'PRE-UT' : 'PRE-LOT');
   return [...new Set(hallados.sort((a, b) => a[0] - b[0]).map(([, codigo]) => codigo))];
 }
