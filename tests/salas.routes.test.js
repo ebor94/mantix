@@ -3,7 +3,7 @@ const request = require('supertest');
 
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../src/sv/services/salas.service', () => ({
-  listar: jest.fn(), obtener: jest.fn(), atender: jest.fn(), registrarVisita: jest.fn()
+  listar: jest.fn(), obtener: jest.fn(), servicios: jest.fn(), atender: jest.fn(), registrarVisita: jest.fn()
 }));
 
 const salas = require('../src/sv/services/salas.service');
@@ -29,6 +29,23 @@ describe('rutas /sv/salas', () => {
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ success: true, data: [{ id: 55 }] });
     expect(salas.listar).toHaveBeenCalledWith(ASESOR);
+  });
+
+  test('GET /homenajes/servicios llega a servicios y no a /homenajes/:id', async () => {
+    const datos = { erp_error: null, servicios: { 55: { convenio: 'COOMEVA' } } };
+    salas.servicios.mockResolvedValue(datos);
+    const r = await request(app()).get('/api/sv/salas/homenajes/servicios');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ success: true, data: datos });
+    expect(salas.servicios).toHaveBeenCalledWith(ASESOR);
+    expect(salas.obtener).not.toHaveBeenCalled();
+  });
+
+  test('GET /homenajes/servicios responde un SalaError con su código', async () => {
+    salas.servicios.mockRejectedValue(new SalaError('FORBIDDEN', 403, 'Fuera de tu área'));
+    const r = await request(app()).get('/api/sv/salas/homenajes/servicios');
+    expect(r.status).toBe(403);
+    expect(r.body).toEqual({ success: false, error: 'FORBIDDEN', message: 'Fuera de tu área' });
   });
 
   test('GET /homenajes/:id con id no numérico responde 404 sin llamar al servicio', async () => {

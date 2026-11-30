@@ -27,6 +27,12 @@ async function listar(req, res, next) {
   } catch (e) { return responderError(e, res, next); }
 }
 
+async function servicios(req, res, next) {
+  try {
+    return ok(res, await salas.servicios(req.user));
+  } catch (e) { return responderError(e, res, next); }
+}
+
 async function obtener(req, res, next) {
   const id = idDe(req);
   if (!id) return noEncontrado(res);
@@ -51,4 +57,4 @@ async function registrarVisita(req, res, next) {
   } catch (e) { return responderError(e, res, next); }
 }
 
-module.exports = { listar, obtener, atender, registrarVisita };
+module.exports = { listar, obtener, servicios, atender, registrarVisita };

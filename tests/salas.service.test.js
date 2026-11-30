@@ -20,10 +20,12 @@ jest.mock('../src/sv/services/homenajesSala.repo', () => ({
 }));
 jest.mock('../src/sv/services/personas.service', () => ({ buscarPorTelefono: jest.fn(), crear: jest.fn() }));
 jest.mock('../src/sv/services/gestiones.service', () => ({ crear: jest.fn() }));
+jest.mock('../src/sv/services/datosServicio', () => ({ armar: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const M = require('../src/sv/models');
 const repo = require('../src/sv/services/homenajesSala.repo');
+const datosServicio = require('../src/sv/services/datosServicio');
 const salas = require('../src/sv/services/salas.service');
 const SalaError = require('../src/sv/services/salaError');
 
@@ -139,6 +141,29 @@ describe('listar con áreas extra', () => {
     const user = { usr_id: 10, usr_area_id: 2, areasExtra: EXTRA, rol: { rol_codigo: 'SUPERVISOR' } };
     const r = await salas.listar(user);
     expect(r[0].puede_atender).toBe(false);
+  });
+});
+
+describe('servicios', () => {
+  test('403 fuera de Prenecesidad sin leer homenajes ni el ERP', async () => {
+    await esperarError(salas.servicios(AJENO), 'FORBIDDEN', 403);
+    expect(repo.listarEnCurso).not.toHaveBeenCalled();
+    expect(datosServicio.armar).not.toHaveBeenCalled();
+  });
+
+  test('arma los datos de los homenajes en curso', async () => {
+    const lista = [H(55), H(56)];
+    const datos = { erp_error: null, servicios: { 55: {}, 56: {} } };
+    repo.listarEnCurso.mockResolvedValue(lista);
+    datosServicio.armar.mockResolvedValue(datos);
+    expect(await salas.servicios(ASESOR)).toBe(datos);
+    expect(datosServicio.armar).toHaveBeenCalledWith(lista);
+  });
+
+  test('el supervisor también los ve', async () => {
+    repo.listarEnCurso.mockResolvedValue([]);
+    datosServicio.armar.mockResolvedValue({ erp_error: null, servicios: {} });
+    expect(await salas.servicios(SUPERVISOR)).toEqual({ erp_error: null, servicios: {} });
   });
 });
 

@@ -13,6 +13,7 @@ const { ROLES, AREAS } = require('../config/constants');
 const { areaIdsAccesibles } = require('../utils/acceso');
 const { primerTelefonoValido, formatearNombre } = require('../utils/contratante');
 const repo = require('./homenajesSala.repo');
+const datosServicio = require('./datosServicio');
 const personas = require('./personas.service');
 const gestiones = require('./gestiones.service');
 const ventas = require('./ventas.service');
@@ -120,6 +121,14 @@ async function listar(user) {
   const cat = await catalogos();
   exigirAcceso(user, cat);
   return armar(await repo.listarEnCurso(), user, cat);
+}
+
+// Datos del servicio (plan, exequias, destino final y observaciones) de los
+// mismos homenajes en curso de listar, con el mismo permiso.
+async function servicios(user) {
+  const cat = await catalogos();
+  exigirAcceso(user, cat);
+  return datosServicio.armar(await repo.listarEnCurso());
 }
 
 async function obtener(homenajeId, user) {
@@ -306,4 +315,4 @@ async function registrarVisita(homenajeId, user, body = {}) {
   return g;
 }
 
-module.exports = { listar, obtener, atender, registrarVisita, SalaError };
+module.exports = { listar, obtener, servicios, atender, registrarVisita, SalaError };
