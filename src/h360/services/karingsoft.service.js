@@ -773,7 +773,7 @@ SELECT o.orden_servicio,
        RTRIM(o.descripcion_tipos_servicio)       AS tipo_servicio,
        RTRIM(o.descripcion_convenio)             AS convenio,
        o.inhumacion                              AS destino_codigo,
-       LTRIM(RTRIM(ISNULL(o.observaciones, ''))) AS observaciones,
+       o.observaciones                           AS observaciones,
        ex.tercero_nombre                         AS exequia_lugar,
        CONVERT(varchar(10), ex.fecha, 23)        AS exequia_fecha,
        LTRIM(RTRIM(CASE WHEN CHARINDEX('-', ex.observacion) > 0

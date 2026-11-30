@@ -134,9 +134,23 @@ describe('resumenServicios: qué lee del ERP', () => {
     await ks.licenciaInhumacion('42652')
     expect(plano(consultas[0].sql)).toContain(`UPPER(${LUGAR_DESTINO}) + ' / ' +`)
   })
+
+  // Si la columna fuera text/ntext, SQL Server rechazaría RTRIM y fallaría todo
+  // el resumen; se lee cruda, como en CONSULTA_ORDEN, y se recorta en JS.
+  test('las observaciones se leen crudas, sin funciones de texto en SQL', async () => {
+    await ks.resumenServicios(['A-1'])
+    expect(plano(consultas[0].sql)).toMatch(/\bo\.observaciones AS observaciones\b/)
+    expect(consultas[0].sql).not.toMatch(/\(\s*o\.observaciones|ISNULL\(o\.observaciones/)
+  })
 })
 
 describe('resumenServicios: cómo entrega cada orden', () => {
+  test('las observaciones con espacios alrededor salen recortadas', async () => {
+    filas = [FILA({ observaciones: '  Llegan a las 3  \n' })]
+    const r = await ks.resumenServicios(['42652'])
+    expect(r['42652'].observaciones).toBe('Llegan a las 3')
+  })
+
   test('arma el resumen por contrato, sin espacios en la clave', async () => {
     filas = [FILA({ orden_servicio: '42652  ' })]
     expect(await ks.resumenServicios(['42652'])).toEqual({
