@@ -96,32 +96,38 @@ async function create(req, res) {
   return created(res, p);
 }
 
-async function update(req, res) {
-  // Verificar scope antes de actualizar
-  const p = await prospectos.obtenerCompleto(parseInt(req.params.id));
-  if (!p) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Prospecto no encontrado');
-  const s = req.scope;
-  if (s.asesorId && p.prosp_asesor_id !== s.asesorId) return fail(res, 403, ERROR_CODES.FORBIDDEN, 'Fuera de tu alcance');
+// PUT /prospectos/:id — datos comerciales y próxima gestión. Regla única de alcance.
+async function update(req, res, next) {
+  try {
+    const id = parseInt(req.params.id);
+    const alcance = await prospectos.obtenerAlcance(id);
+    if (!alcance) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Prospecto no encontrado');
+    const motivo = fueraDeAlcance(req.user, req.scope, alcance);
+    if (motivo) return fail(res, 403, ERROR_CODES.FORBIDDEN, motivo);
 
-  const actualizado = await prospectos.actualizar(parseInt(req.params.id), req.body);
-  return ok(res, actualizado);
+    const actualizado = await prospectos.actualizar(id, req.body, req.user.usr_id);
+    return ok(res, actualizado);
+  } catch (e) {
+    if (e.code === 'NOT_FOUND') return fail(res, 404, ERROR_CODES.NOT_FOUND, e.message);
+    return next(e);
+  }
 }
 
-// PUT /prospectos/:id/productos — reemplaza la lista de productos de interés
-async function actualizarProductos(req, res) {
+// PUT /prospectos/:id/productos — reemplaza la lista de productos de interés. Regla única de alcance.
+async function actualizarProductos(req, res, next) {
   try {
-    // Verificar scope (asesor solo sus prospectos)
-    const p = await prospectos.obtenerCompleto(parseInt(req.params.id));
-    if (!p) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Prospecto no encontrado');
-    const s = req.scope;
-    if (s.asesorId && p.prosp_asesor_id !== s.asesorId) return fail(res, 403, ERROR_CODES.FORBIDDEN, 'Fuera de tu alcance');
+    const id = parseInt(req.params.id);
+    const alcance = await prospectos.obtenerAlcance(id);
+    if (!alcance) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Prospecto no encontrado');
+    const motivo = fueraDeAlcance(req.user, req.scope, alcance);
+    if (motivo) return fail(res, 403, ERROR_CODES.FORBIDDEN, motivo);
 
-    const r = await prospectos.actualizarProductos(parseInt(req.params.id), req.body.productos || []);
+    const r = await prospectos.actualizarProductos(id, req.body.productos || [], req.user.usr_id);
     return ok(res, r);
   } catch (err) {
     if (err.code === 'NOT_FOUND')        return fail(res, 404, ERROR_CODES.NOT_FOUND, err.message);
     if (err.code === 'VALIDATION_ERROR') return fail(res, 422, ERROR_CODES.VALIDATION_ERROR, err.message);
-    throw err;
+    return next(err);
   }
 }
 

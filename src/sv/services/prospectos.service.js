@@ -9,6 +9,36 @@ const {
 } = require('../models');
 const { aISO, hoyISO, rangoDia } = require('../utils/fechas');
 const ventas = require('./ventas.service');
+const { registrarCambios, textoProductos } = require('./cambiosDatos.service');
+
+// Datos del prospecto que quedan en el registro de cambios. La próxima gestión no:
+// ya deja rastro en las gestiones y cambia con cada agendamiento.
+const CAMPOS_REGISTRADOS = ['prosp_prioridad', 'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id'];
+
+// Punto y fuente se registran con su nombre, no con el id.
+const CON_NOMBRE = [
+  ['prosp_punto_id',  SvPunto,  'punto_nombre'],
+  ['prosp_fuente_id', SvFuente, 'fuente_nombre']
+];
+
+async function nombreDe(Modelo, atributo, id, transaction) {
+  if (id === undefined || id === null || id === '') return null;
+  const fila = await Modelo.findByPk(id, { attributes: [atributo], transaction });
+  return fila ? fila[atributo] : String(id);
+}
+
+// Productos de interés para comparar: ids ordenados y el principal con '*'.
+const firmaProductos = (lista) => lista.map((x) => `${x.prod_id}${x.principal ? '*' : ''}`).sort().join(',');
+
+async function codigosDeProductos(prodIds, transaction) {
+  if (!prodIds.length) return new Map();
+  const filas = await SvProducto.findAll({
+    where: { prod_id: { [Op.in]: prodIds } },
+    attributes: ['prod_id', 'prod_codigo'],
+    transaction
+  });
+  return new Map(filas.map((f) => [f.prod_id, f.prod_codigo]));
+}
 
 // Construye WHERE base según el scope del usuario
 function buildScopeWhere(scope) {
@@ -295,15 +325,37 @@ async function crear(payload, asesorId) {
   }
 }
 
-async function actualizar(id, payload) {
-  const p = await SvProspecto.findByPk(id);
-  if (!p) { const e = new Error('Prospecto no encontrado'); e.code = 'NOT_FOUND'; throw e; }
+async function actualizar(id, payload, usrId) {
   // Solo campos editables vía PUT (no usar para cambiar estado — eso va por gestiones)
   const editables = ['prosp_prox_gestion_fecha', 'prosp_prox_gestion_hora', 'prosp_prioridad',
                      'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id'];
   const data = {};
   for (const k of editables) if (payload[k] !== undefined) data[k] = payload[k];
-  await p.update(data);
+
+  const t = await sequelize.transaction();
+  try {
+    const p = await SvProspecto.findByPk(id, { transaction: t, lock: true });
+    if (!p) { const e = new Error('Prospecto no encontrado'); e.code = 'NOT_FOUND'; throw e; }
+
+    const antes = Object.fromEntries(CAMPOS_REGISTRADOS.map((k) => [k, p[k]]));
+    const despues = { ...antes };
+    for (const k of CAMPOS_REGISTRADOS) if (data[k] !== undefined) despues[k] = data[k];
+
+    await p.update(data, { transaction: t });
+
+    for (const [campo, Modelo, atributo] of CON_NOMBRE) {
+      if (String(antes[campo] ?? '') === String(despues[campo] ?? '')) continue;
+      antes[campo] = await nombreDe(Modelo, atributo, antes[campo], t);
+      despues[campo] = await nombreDe(Modelo, atributo, despues[campo], t);
+    }
+    await registrarCambios({
+      entidad: 'prospecto', entidadId: id, usrId, campos: CAMPOS_REGISTRADOS, antes, despues, transaction: t
+    });
+    await t.commit();
+  } catch (e) {
+    await t.rollback();
+    throw e;
+  }
   return obtenerCompleto(id);
 }
 
@@ -314,7 +366,7 @@ async function actualizar(id, payload) {
  * Los que siguen conservan su fila (y con ella el precio ofrecido y la fecha): solo
  * cambian principal y nota. Los que se quitan se borran; los nuevos toman el precio de hoy.
  */
-async function actualizarProductos(prospId, productos = []) {
+async function actualizarProductos(prospId, productos = [], usrId) {
   const p = await SvProspecto.findByPk(prospId);
   if (!p) { const e = new Error('Prospecto no encontrado'); e.code = 'NOT_FOUND'; throw e; }
 
@@ -352,6 +404,22 @@ async function actualizarProductos(prospId, productos = []) {
           pp_precio_ofrecido: precios.get(i.prod_id) ?? null
         }, { transaction: t });
       }
+    }
+
+    // Registro de cambios: solo si cambió el conjunto de productos o el principal.
+    const antesLista = actuales.map((a) => ({ prod_id: a.pp_prod_id, principal: !!a.pp_es_principal }));
+    const despuesLista = intereses.map((i) => ({ prod_id: i.prod_id, principal: !!i.es_principal }));
+    if (firmaProductos(antesLista) !== firmaProductos(despuesLista)) {
+      const ids = [...new Set([...antesLista, ...despuesLista].map((x) => x.prod_id))];
+      const codigos = await codigosDeProductos(ids, t);
+      const comoTexto = (lista) => textoProductos(lista.map((x) => ({
+        codigo: codigos.get(x.prod_id) ?? String(x.prod_id), principal: x.principal
+      })));
+      await registrarCambios({
+        entidad: 'prospecto', entidadId: prospId, usrId, campos: ['productos'],
+        antes: { productos: comoTexto(antesLista) }, despues: { productos: comoTexto(despuesLista) },
+        transaction: t
+      });
     }
     await t.commit();
   } catch (e) {

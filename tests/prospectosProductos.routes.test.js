@@ -16,14 +16,14 @@ function app() {
   router.use(svErrorHandler);
   const a = express();
   a.use(express.json());
-  a.use((req, res, next) => { req.user = { usr_id: 1 }; req.scope = {}; next(); });
+  a.use((req, res, next) => { req.user = { usr_id: 1 }; req.scope = { asesorId: 1 }; next(); });
   a.use('/api/sv', router);
   return escuchar(a);
 }
 
 beforeEach(() => {
   jest.resetAllMocks();
-  prospectos.obtenerCompleto.mockResolvedValue({ prosp_id: 900, prosp_asesor_id: 1 });
+  prospectos.obtenerAlcance.mockResolvedValue({ prosp_id: 900, prosp_asesor_id: 1, prosp_grupo_id: 1, prosp_area_id: 1 });
   prospectos.actualizarProductos.mockResolvedValue({ prosp_id: 900 });
 });
 afterEach(cerrarTodos);
@@ -44,13 +44,13 @@ describe('PUT /prospectos/:id/productos', () => {
   test('el cuerpo que envía GenFlow responde 200 y llega al servicio', async () => {
     const r = await put({ productos: [{ prod_id: 10, es_principal: true, nota: null }] });
     expect(r.status).toBe(200);
-    expect(prospectos.actualizarProductos).toHaveBeenCalledWith(900, [{ prod_id: 10, es_principal: true, nota: null }]);
+    expect(prospectos.actualizarProductos).toHaveBeenCalledWith(900, [{ prod_id: 10, es_principal: true, nota: null }], 1);
   });
 
   test('una lista vacía es válida: quita todos', async () => {
     const r = await put({ productos: [] });
     expect(r.status).toBe(200);
-    expect(prospectos.actualizarProductos).toHaveBeenCalledWith(900, []);
+    expect(prospectos.actualizarProductos).toHaveBeenCalledWith(900, [], 1);
   });
 
   test('un pp_precio_ofrecido dentro de un item no llega al servicio', async () => {

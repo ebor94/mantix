@@ -3,6 +3,7 @@ jest.mock('../src/sv/models', () => ({
   SvProspecto: { create: jest.fn(), findByPk: jest.fn() },
   SvProspectoProducto: { create: jest.fn(), findAll: jest.fn(), destroy: jest.fn() },
   SvProducto: { findAll: jest.fn() },
+  SvCambioDato: { bulkCreate: jest.fn() },
   SvEstado: { findByPk: jest.fn() },
   SvPersona: {}, SvUsuario: {}, SvFuente: {}, SvPunto: {},
   SvLista: {}, SvGestion: {}, SvResultado: {}, SvEmpresa: {}
@@ -17,6 +18,7 @@ const prospectos = require('../src/sv/services/prospectos.service');
 const t = { commit: jest.fn(), rollback: jest.fn() };
 const PRECIOS = { 10: '8770000.00', 11: '5315000.00', 12: null, 13: '4000000.00', 14: '0.00' };
 const GENERICOS = new Set([13]); // "por definir" con precio escrito
+const CODIGOS = { 10: 'PRE-SOL-01', 11: 'PRE-CRT', 12: 'PRE-EXL', 13: 'PRE-CLM', 14: 'PRE-OSR' };
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -26,7 +28,7 @@ beforeEach(() => {
   M.SvProspectoProducto.findAll.mockResolvedValue([]);
   M.SvEstado.findByPk.mockResolvedValue({ estado_es_ganado: 0 });
   M.SvProducto.findAll.mockImplementation(async ({ where }) =>
-    where.prod_id[Op.in].filter((id) => id in PRECIOS).map((id) => ({ prod_id: id, prod_precio_base: PRECIOS[id], prod_es_generico: GENERICOS.has(id) ? 1 : 0 })));
+    where.prod_id[Op.in].filter((id) => id in PRECIOS).map((id) => ({ prod_id: id, prod_precio_base: PRECIOS[id], prod_es_generico: GENERICOS.has(id) ? 1 : 0, prod_codigo: CODIGOS[id] })));
 });
 
 const creados = () => M.SvProspectoProducto.create.mock.calls.map(([d]) => d);
@@ -116,7 +118,8 @@ describe('actualizarProductos', () => {
     expect(a.update).toHaveBeenCalledWith({ pp_es_principal: 1, pp_nota: 'nueva' }, { transaction: t });
     expect(M.SvProspectoProducto.create).not.toHaveBeenCalled();
     expect(M.SvProspectoProducto.destroy).not.toHaveBeenCalled();
-    expect(M.SvProducto.findAll).not.toHaveBeenCalled();
+    // No consulta precios. La consulta de códigos para el registro de cambios no cuenta.
+    expect(M.SvProducto.findAll.mock.calls.filter(([o]) => o.attributes.includes('prod_precio_base'))).toEqual([]);
   });
 
   test('el que se agrega toma el precio de hoy y el que se quita se borra', async () => {
@@ -174,6 +177,31 @@ describe('actualizarProductos', () => {
   test('si algo falla, revierte y propaga el error', async () => {
     M.SvProspectoProducto.create.mockRejectedValue(new Error('db caída'));
     await expect(prospectos.actualizarProductos(900, [{ prod_id: 10 }])).rejects.toThrow('db caída');
+    expect(t.rollback).toHaveBeenCalledTimes(1);
+    expect(t.commit).not.toHaveBeenCalled();
+  });
+
+  test('registra los productos antes y después con su código y el principal', async () => {
+    M.SvProspectoProducto.findAll.mockResolvedValue([{ ...fila(1, 10, '5000000.00'), pp_es_principal: 1 }]);
+    await prospectos.actualizarProductos(900, [{ prod_id: 11, es_principal: true }, { prod_id: 10 }], 7);
+    expect(M.SvCambioDato.bulkCreate).toHaveBeenCalledWith([
+      { cd_entidad: 'prospecto', cd_entidad_id: 900, cd_campo: 'productos', cd_antes: 'PRE-SOL-01*', cd_despues: 'PRE-CRT*, PRE-SOL-01', cd_usr_id: 7 }
+    ], { transaction: t });
+    const consulta = M.SvProducto.findAll.mock.calls.find(([o]) => o.attributes.includes('prod_codigo'))[0];
+    expect(consulta.where.prod_id[Op.in].sort()).toEqual([10, 11]);
+    expect(consulta.transaction).toBe(t);
+  });
+
+  test('mismos productos y mismo principal (aunque cambie la nota): sin registro ni consulta de códigos', async () => {
+    M.SvProspectoProducto.findAll.mockResolvedValue([{ ...fila(1, 10, '5000000.00'), pp_es_principal: 1 }]);
+    await prospectos.actualizarProductos(900, [{ prod_id: 10, es_principal: true, nota: 'otra' }], 7);
+    expect(M.SvCambioDato.bulkCreate).not.toHaveBeenCalled();
+    expect(M.SvProducto.findAll).not.toHaveBeenCalled();
+  });
+
+  test('si falla el registro, revierte', async () => {
+    M.SvCambioDato.bulkCreate.mockRejectedValue(new Error('db caída'));
+    await expect(prospectos.actualizarProductos(900, [{ prod_id: 10 }], 7)).rejects.toThrow('db caída');
     expect(t.rollback).toHaveBeenCalledTimes(1);
     expect(t.commit).not.toHaveBeenCalled();
   });
