@@ -28,7 +28,9 @@ describe('homenajesSala.repo', () => {
   test('el SELECT de homenajes trae asistencia_id', async () => {
     sequelize.query.mockResolvedValue([]);
     await repo.listarEnCurso();
-    expect(sequelize.query.mock.calls[0][0]).toMatch(/h\.asistencia_id/);
+    const sql = sequelize.query.mock.calls[0][0];
+    const columnas = sql.slice(sql.indexOf('SELECT'), sql.indexOf('FROM'));
+    expect(columnas).toMatch(/\bh\.asistencia_id\b/);
   });
 
   test('exequiasDe sin asistencias devuelve [] sin consultar', async () => {
