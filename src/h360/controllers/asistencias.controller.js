@@ -245,6 +245,59 @@ async function tieneVelacion(asistenciaId) {
   return !!r.hay
 }
 
+/**
+ * ¿La velación de la asistencia ya terminó?
+ *
+ * Cada formato cierra con su propia palabra —el R-22 de sala en FINALIZADO, el
+ * R-29 de residencia en COMPLETADO— y los dos ENUM son distintos, así que hay
+ * que preguntar por el valor de cada uno.
+ *
+ * La salida registrada de sala no cuenta a propósito: el ser querido ya salió,
+ * pero el formato sigue abierto y el checklist se puede seguir llenando. Es
+ * finalizarlo lo que da la velación por terminada, y es ahí donde hoy se
+ * intenta pasar la asistencia a aprobación.
+ */
+async function velacionFinalizada(asistenciaId) {
+  const [[r]] = await db.query(
+    `SELECT EXISTS(SELECT 1 FROM homenajes_sala
+                    WHERE asistencia_id = ? AND estado = 'FINALIZADO')
+         OR EXISTS(SELECT 1 FROM homenajes_residencia
+                    WHERE asistencia_id = ? AND estado = 'COMPLETADO') AS hay`,
+    [asistenciaId, asistenciaId]
+  )
+  return !!r.hay
+}
+
+/**
+ * Cierre rezagado de la velación: la asistencia entra a SALA con el homenaje
+ * ya finalizado, así que pasa de una a APROBACION.
+ *
+ * Al finalizar el homenaje ya se intenta ese avance, pero el intento es único.
+ * Si en ese momento la asistencia todavía no había llegado a SALA —porque el
+ * estado se mueve en otra pantalla y a veces va un día atrás—, avanzarPorEvento
+ * lo rechaza con «está en ENCUENTRO y desde ahí no pasa a APROBACION» y nadie
+ * lo vuelve a intentar: la velación terminó, el checklist está lleno, y el caso
+ * queda esperando que alguien lo mueva a mano. Ya pasó dos veces.
+ *
+ * Esto es el complemento de ese intento, no su reemplazo: el camino normal
+ * —velación que finaliza con el caso ya en SALA— sigue resolviéndose allá.
+ *
+ * Nunca lanza. Entrar a SALA es lo que pidió quien está en la pantalla y tiene
+ * que funcionar aunque este avance de cortesía falle.
+ */
+async function avanzarSiLaVelacionYaCerro(asistenciaId, { usuario, nombre } = {}) {
+  try {
+    if (!(await velacionFinalizada(asistenciaId))) return null
+    return await avanzarPorEvento(asistenciaId, 'APROBACION', {
+      usuario, nombre,
+      comentario: 'La velación ya estaba finalizada al entrar a sala',
+    })
+  } catch (err) {
+    console.warn('[asistencias] avanzarSiLaVelacionYaCerro:', err.message)
+    return null
+  }
+}
+
 // Helper: insertar registro en historial con nombre completo del usuario
 async function insertarHistorial(asistencia_id, estado_desde, estado_hasta, usuario_id, nombre_usuario, comentario = null) {
   await db.query(
@@ -778,6 +831,18 @@ async function cambiarEstado(req, res, next) {
     glpi.notificarTransicion(actualizada[0].glpi_ticket_id, nuevoEstado, actualizada[0])
       .catch(err => console.warn('[GLPI] notificarTransicion:', err.message))
 
+    // Este es el avance manual, y es por donde entraron a SALA los dos casos
+    // que quedaron trabados: la velación ya había terminado el día anterior.
+    if (nuevoEstado === 'SALA') {
+      const rezagado = await avanzarSiLaVelacionYaCerro(id, { usuario, nombre })
+      // Se responde el estado real, no el que se pidió: si el caso ya quedó en
+      // APROBACION, la pantalla tiene que verlo ahí y no ofrecer avanzarlo otra vez.
+      if (rezagado?.ok) {
+        const [refrescada] = await db.query('SELECT * FROM asistencias WHERE id = ?', [id])
+        if (refrescada.length) return res.json(refrescada[0])
+      }
+    }
+
     res.json(actualizada[0])
   } catch (err) { next(err) }
 }
@@ -998,6 +1063,12 @@ async function guardarEtapa(req, res, next) {
         await insertarHistorial(id, estadoActual, transicion.siguiente, usuario, nombre)
         glpi.notificarTransicion && glpi.notificarTransicion(null, transicion.siguiente, asist[0])
           .catch(e => console.warn('[GLPI]', e.message))
+
+        // Cerrar el F-05 también mete el caso en SALA, así que el hueco del
+        // avance manual existe igual por aquí: si la velación ya terminó, el
+        // caso no debe quedarse en SALA esperando que alguien lo note.
+        if (transicion.siguiente === 'SALA')
+          await avanzarSiLaVelacionYaCerro(id, { usuario, nombre })
       }
     }
 
@@ -1159,6 +1230,10 @@ module.exports = { ordenServicioErp, r34DeLaAsistencia, listar, resumen, obtener
   // Se exportan para probarlos: de ellos depende que un caso pueda avanzar, y
   // equivocarse deja a alguien pidiendo un formato que no puede llenar.
   hayVehiculoQueDesinfectar, requisitosEfectivos,
+  // El cierre rezagado de la velación. Se exporta para probarlo aparte: qué
+  // cuenta como velación terminada es lo que decide si el caso sigue solo
+  // hasta aprobación o se queda esperando a que alguien lo mueva a mano.
+  velacionFinalizada, avanzarSiLaVelacionYaCerro,
   // Las cuatro tablas que deciden quién puede qué. Se exportan para que las
   // pruebas fijen la matriz: un rol al que se le abre una etapa pero no la
   // transición cierra el formato y deja el caso trabado en el estado, sin que
