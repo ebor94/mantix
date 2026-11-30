@@ -1,0 +1,134 @@
+jest.mock('../src/sv/services/homenajesSala.repo', () => ({ exequiasDe: jest.fn() }));
+jest.mock('../src/h360/services/karingsoft.service', () => ({
+  ...jest.requireActual('../src/h360/services/karingsoft.service'),
+  configurado: jest.fn(),
+  resumenServicios: jest.fn()
+}));
+jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const repo = require('../src/sv/services/homenajesSala.repo');
+const ks = require('../src/h360/services/karingsoft.service');
+const logger = require('../src/utils/logger');
+const datosServicio = require('../src/sv/services/datosServicio');
+
+const ERP_ERROR = 'No se pudieron leer los datos del ERP.';
+const VACIO = { tipo_servicio: null, convenio: null, destino_final: null, observaciones: null, exequias: [] };
+const H = (id, extra = {}) => ({ id, asistencia_id: id * 10, contrato: `C-${id}`, ...extra });
+const ORDEN = (extra = {}) => ({
+  tipo_servicio: 'PLAN EXEQUIAL', convenio: 'COOMEVA',
+  destino_final: { tipo: 'Inhumación', lugar: 'JARDINES LOS OLIVOS' },
+  observaciones: 'Llegan a las 3', exequia: null, ...extra
+});
+const EXQ = (extra = {}) => ({
+  asistencia_id: 550, tipo: 'EXEQUIA', fecha: '2026-12-04', hora: '14:30',
+  lugar: 'Calle 10', parroquia: 'Parroquia San José', ...extra
+});
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  ks.configurado.mockReturnValue(true);
+  ks.resumenServicios.mockResolvedValue({});
+  repo.exequiasDe.mockResolvedValue([]);
+});
+
+describe('datosServicio.armar', () => {
+  test('una entrada por homenaje; sin datos, campos en null y sin exequias', async () => {
+    const r = await datosServicio.armar([H(55, { contrato: null, asistencia_id: null })]);
+    expect(r).toEqual({ erp_error: null, servicios: { 55: VACIO } });
+  });
+
+  test('copia la orden del ERP que corresponde a su contrato', async () => {
+    ks.resumenServicios.mockResolvedValue({ 'C-55': ORDEN() });
+    const r = await datosServicio.armar([H(55)]);
+    expect(r.servicios[55]).toEqual({
+      tipo_servicio: 'PLAN EXEQUIAL', convenio: 'COOMEVA',
+      destino_final: { tipo: 'Inhumación', lugar: 'JARDINES LOS OLIVOS' },
+      observaciones: 'Llegan a las 3', exequias: []
+    });
+  });
+
+  test('las exequias de H360 van primero, en su orden, y la del ERP no se agrega', async () => {
+    repo.exequiasDe.mockResolvedValue([
+      EXQ(),
+      EXQ({ tipo: 'CEREMONIA', fecha: '2026-12-05', hora: null, parroquia: null, lugar: 'Capilla del cementerio' })
+    ]);
+    ks.resumenServicios.mockResolvedValue({ 'C-55': ORDEN({ exequia: { fecha: '2026-12-04', hora: '9:00 AM', lugar: 'OTRA' } }) });
+    const r = await datosServicio.armar([H(55)]);
+    expect(r.servicios[55].exequias).toEqual([
+      { origen: 'H360', tipo: 'Exequia', fecha: '2026-12-04', hora: '2:30 PM', lugar: 'Parroquia San José' },
+      { origen: 'H360', tipo: 'Ceremonia', fecha: '2026-12-05', hora: '', lugar: 'Capilla del cementerio' }
+    ]);
+  });
+
+  test('sin exequias en H360 usa la del ERP', async () => {
+    ks.resumenServicios.mockResolvedValue({
+      'C-55': ORDEN({ exequia: { fecha: '2026-12-04', hora: '2:30 PM', lugar: 'PARROQUIA SAN JOSE' } })
+    });
+    const r = await datosServicio.armar([H(55)]);
+    expect(r.servicios[55].exequias).toEqual([
+      { origen: 'ERP', tipo: 'Exequia', fecha: '2026-12-04', hora: '2:30 PM', lugar: 'PARROQUIA SAN JOSE' }
+    ]);
+  });
+
+  test('un tipo desconocido de H360 pasa tal cual y sin parroquia queda el lugar', async () => {
+    repo.exequiasDe.mockResolvedValue([EXQ({ tipo: 'MISA', parroquia: '  ', lugar: 'Capilla', hora: '09:00' })]);
+    const r = await datosServicio.armar([H(55)]);
+    expect(r.servicios[55].exequias[0]).toEqual({
+      origen: 'H360', tipo: 'MISA', fecha: '2026-12-04', hora: '9:00 AM', lugar: 'Capilla'
+    });
+  });
+
+  test('pide exequias sin asistencias repetidas ni nulas y al ERP solo los contratos que hay', async () => {
+    ks.resumenServicios.mockResolvedValue({ 'C-55': ORDEN() });
+    const r = await datosServicio.armar([
+      H(55, { asistencia_id: 550, contrato: ' C-55 ' }),
+      H(56, { asistencia_id: 550, contrato: 'C-55' }),
+      H(57, { asistencia_id: null, contrato: null }),
+      H(58, { asistencia_id: 580, contrato: '  ' })
+    ]);
+    expect(repo.exequiasDe).toHaveBeenCalledWith([550, 580]);
+    expect(ks.resumenServicios).toHaveBeenCalledWith(['C-55']);
+    expect(r.servicios[55].convenio).toBe('COOMEVA');
+    expect(r.servicios[57]).toEqual(VACIO);
+  });
+
+  test('sin contratos no llama al ERP ni marca error, aunque no esté configurado', async () => {
+    ks.configurado.mockReturnValue(false);
+    const r = await datosServicio.armar([H(55, { contrato: null })]);
+    expect(r.erp_error).toBeNull();
+    expect(ks.resumenServicios).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  test('con el ERP sin configurar: erp_error, aviso en el log y las exequias de H360 igual', async () => {
+    ks.configurado.mockReturnValue(false);
+    repo.exequiasDe.mockResolvedValue([EXQ()]);
+    const r = await datosServicio.armar([H(55)]);
+    expect(r.erp_error).toBe(ERP_ERROR);
+    expect(ks.resumenServicios).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(r.servicios[55].exequias).toHaveLength(1);
+    expect(r.servicios[55].exequias[0].origen).toBe('H360');
+    expect(r.servicios[55].convenio).toBeNull();
+  });
+
+  test('si el ERP falla: erp_error, el error en el log y las exequias de H360 igual', async () => {
+    ks.resumenServicios.mockRejectedValue(new Error('Failed to connect to x:1433 in 15000ms'));
+    repo.exequiasDe.mockResolvedValue([EXQ()]);
+    const r = await datosServicio.armar([H(55)]);
+    expect(r.erp_error).toBe(ERP_ERROR);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Failed to connect to x:1433 in 15000ms'));
+    expect(r.servicios[55].exequias[0].origen).toBe('H360');
+    expect(r.servicios[55].tipo_servicio).toBeNull();
+  });
+
+  test('si falla la lectura de exequias de H360, el error sube', async () => {
+    repo.exequiasDe.mockRejectedValue(new Error('db caída'));
+    await expect(datosServicio.armar([H(55)])).rejects.toThrow('db caída');
+  });
+
+  test('sin homenajes devuelve servicios vacíos sin consultar', async () => {
+    expect(await datosServicio.armar([])).toEqual({ erp_error: null, servicios: {} });
+    expect(ks.resumenServicios).not.toHaveBeenCalled();
+  });
+});

@@ -7,9 +7,10 @@ const { QueryTypes } = require('sequelize');
 const { sequelize } = require('../models');
 
 const ESTADO_FINALIZADO = 'FINALIZADO';
+const EXEQUIA_CANCELADA = 'CANCELADA';
 
 const SELECT_HOMENAJE = `
-  SELECT h.id, h.estado, h.created_at AS registrado_at,
+  SELECT h.id, h.asistencia_id, h.estado, h.created_at AS registrado_at,
          sv.nombre AS sala_nombre, s.nombre AS sede_nombre,
          a.codigo AS asistencia_codigo, a.nombre_ser_querido, a.contrato,
          a.nombre_contacto AS contratante_nombre, a.telefono_contacto AS contratante_telefono
@@ -36,8 +37,26 @@ async function obtener(id) {
   return filas[0] || null;
 }
 
+// Exequias de Homenajes360 de esas asistencias, sin las canceladas. La fecha y
+// la hora salen como texto desde MySQL: con el typeCast de config/database.js
+// un DATE llegaría como Date y se correría de día al serializarse.
+async function exequiasDe(asistenciaIds) {
+  if (!asistenciaIds.length) return [];
+  return sequelize.query(
+    `SELECT e.asistencia_id, e.tipo,
+            DATE_FORMAT(e.fecha, '%Y-%m-%d') AS fecha,
+            TIME_FORMAT(e.hora, '%H:%i')     AS hora,
+            e.lugar, e.parroquia
+       FROM exequias e
+      WHERE e.asistencia_id IN (:ids)
+        AND e.estado <> :cancelada
+      ORDER BY e.fecha IS NULL, e.fecha, e.hora IS NULL, e.hora, e.id`,
+    { replacements: { ids: asistenciaIds, cancelada: EXEQUIA_CANCELADA }, type: QueryTypes.SELECT }
+  );
+}
+
 function estaEnCurso(fila) {
   return !!fila && fila.estado !== ESTADO_FINALIZADO;
 }
 
-module.exports = { listarEnCurso, obtener, estaEnCurso };
+module.exports = { listarEnCurso, obtener, exequiasDe, estaEnCurso };

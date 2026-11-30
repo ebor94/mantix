@@ -25,10 +25,38 @@ describe('homenajesSala.repo', () => {
     expect(await repo.obtener(99)).toBeNull();
   });
 
+  test('el SELECT de homenajes trae asistencia_id', async () => {
+    sequelize.query.mockResolvedValue([]);
+    await repo.listarEnCurso();
+    expect(sequelize.query.mock.calls[0][0]).toMatch(/h\.asistencia_id/);
+  });
+
+  test('exequiasDe sin asistencias devuelve [] sin consultar', async () => {
+    expect(await repo.exequiasDe([])).toEqual([]);
+    expect(sequelize.query).not.toHaveBeenCalled();
+  });
+
+  test('exequiasDe excluye las canceladas, da fecha y hora como texto y ordena por fecha y hora', async () => {
+    sequelize.query.mockResolvedValue([{ asistencia_id: 3 }]);
+    expect(await repo.exequiasDe([3, 4])).toEqual([{ asistencia_id: 3 }]);
+    const [sql, opts] = sequelize.query.mock.calls[0];
+    const plano = sql.replace(/\s+/g, ' ');
+    expect(plano).toMatch(/FROM exequias e/);
+    expect(plano).toMatch(/e\.asistencia_id IN \(:ids\)/);
+    expect(plano).toMatch(/e\.estado <> :cancelada/);
+    expect(plano).toMatch(/DATE_FORMAT\(e\.fecha, '%Y-%m-%d'\) AS fecha/);
+    expect(plano).toMatch(/TIME_FORMAT\(e\.hora, '%H:%i'\) AS hora/);
+    expect(plano).toMatch(/e\.lugar, e\.parroquia/);
+    expect(plano).toMatch(/ORDER BY e\.fecha IS NULL, e\.fecha, e\.hora IS NULL, e\.hora, e\.id/);
+    expect(opts.replacements).toEqual({ ids: [3, 4], cancelada: 'CANCELADA' });
+    expect(opts.type).toBe('SELECT');
+  });
+
   test('las consultas solo leen', async () => {
     sequelize.query.mockResolvedValue([]);
     await repo.listarEnCurso();
     await repo.obtener(1);
+    await repo.exequiasDe([1]);
     for (const [sql] of sequelize.query.mock.calls) {
       expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER)\b/i);
     }
