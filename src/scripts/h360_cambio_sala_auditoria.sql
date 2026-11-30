@@ -1,0 +1,33 @@
+-- ─────────────────────────────────────────────────────────────────────────────
+-- Migración H360: dejar rastro del cambio de sala de un homenaje
+--
+-- `homenajes_sala.sala_id` se fijaba al crear el homenaje y no se volvía a
+-- tocar nunca. Pero mover un homenaje de sala pasa de verdad —la sala se
+-- inunda, la familia resulta ser más grande de lo previsto, se cruzan dos
+-- servicios— y hasta hoy la única salida era editar la fila a mano en la base.
+-- Un UPDATE a mano no deja rastro de quién movió el homenaje ni por qué, y la
+-- sala es el dato con el que la gente encuentra a la familia: si cambia sin
+-- explicación, nadie sabe después si fue un traslado real o un error de dedo.
+--
+-- El rastro va en `homenaje_sala_auditoria`, la misma tabla donde ya quedan los
+-- desbloqueos de ingreso/salida, para que el historial del homenaje siga
+-- siendo uno solo y se lea en la misma pantalla. Lo único que falta es que el
+-- ENUM de `seccion` admita el valor nuevo: hoy solo acepta las cuatro
+-- secciones del R-22 y un INSERT con 'CAMBIO_SALA' se rechazaría (o, peor, en
+-- modo no estricto entraría como cadena vacía y el historial mostraría una
+-- fila sin sección).
+--
+-- Se llama CAMBIO_SALA y no SALA porque el historial se muestra tal cual en la
+-- pantalla de detalle: "SALA" ahí no distingue nada —todo el homenaje es en
+-- sala— mientras "CAMBIO_SALA" dice exactamente qué pasó.
+--
+-- La consecuencia de NO aplicar esta migración: el endpoint de cambio de sala
+-- falla al escribir la auditoría y el homenaje no se mueve (el error sale
+-- antes del UPDATE, a propósito: preferimos no mover a mover sin rastro).
+--
+-- MODIFY COLUMN sobre un ENUM solo agrega un valor permitido: las filas que ya
+-- existen conservan su valor y no se reescribe ninguna.
+-- ─────────────────────────────────────────────────────────────────────────────
+
+ALTER TABLE homenaje_sala_auditoria
+  MODIFY COLUMN seccion ENUM('INGRESO','SALIDA','VISITA','NOVEDAD','CAMBIO_SALA') NOT NULL;

@@ -19,6 +19,11 @@ router.patch('/:id/salida',                requireRol('asistente_tanatologo', 'a
 router.post('/:id/visitas',                requireRol('asistente_tanatologo', 'asesor', 'supervisora', 'admin'),                ctrl.agregarVisita)
 router.patch('/:id/visitas/:visitaId',     requireRol('asistente_tanatologo', 'asesor', 'supervisora', 'admin'),                ctrl.actualizarVisita)
 
+// Mover el homenaje a otra sala. Mismos roles que ya escriben el homenaje: el
+// traslado lo decide quien está en la sede cuando ocurre, no un admin desde
+// otra pantalla. Lleva motivo obligatorio y queda en auditoría.
+router.patch('/:id/sala',                  requireRol('asistente_tanatologo', 'asesor', 'supervisora', 'admin'),                ctrl.cambiarSala)
+
 // Novedades con el ser querido. Mismos roles que escriben el resto del
 // homenaje, más coordinador, que es quien las registra en residencia.
 router.post('/:id/novedades',              requireRol('asistente_tanatologo', 'asesor', 'supervisora', 'coordinador', 'admin'), ctrl.agregarNovedad)

@@ -464,6 +464,103 @@ async function actualizarVisita(req, res, next) {
   } catch (err) { next(err) }
 }
 
+// PATCH /api/h360/homenajes-sala/:id/sala
+//
+// Mover un homenaje a otra sala. La sala se fijaba al crear y no se volvía a
+// tocar, así que un traslado real —sala inundada, familia más grande de lo
+// previsto, dos servicios cruzados— solo se podía arreglar editando la fila a
+// mano en la base, sin rastro de quién lo hizo ni por qué.
+//
+// NO se bloquea el cambio hacia una sala ocupada: el sistema no exige
+// exclusividad (hay salas con dos homenajes abiertos) y bloquearlo trabaría un
+// traslado legítimo. El selector de la pantalla muestra cuál está ocupada y
+// por quién; la decisión es de quien está en la sede.
+async function cambiarSala(req, res, next) {
+  try {
+    const { id } = req.params
+    const { sala_id, motivo } = req.body
+
+    if (!sala_id) return res.status(400).json({ mensaje: 'sala_id es obligatorio', campo: 'sala_id' })
+
+    // El motivo es obligatorio como en el desbloqueo de ingreso/salida: la sala
+    // es el dato con el que se encuentra a la familia, y un cambio sin motivo
+    // no deja saber después si fue un traslado real o un error de dedo.
+    if (!motivo?.trim()) {
+      return res.status(400).json({
+        mensaje: 'Debes indicar el motivo del cambio de sala.',
+        campo: 'motivo',
+      })
+    }
+
+    // Estado anterior completo: es el snapshot que queda en auditoría, y con
+    // los nombres (no solo los ids) para que el historial se lea sin tener que
+    // ir a buscar a qué sala correspondía el id de ese día.
+    const [prev] = await db.query(
+      `SELECT h.id, h.sala_id, h.estado,
+              sv.codigo AS sala_codigo, sv.nombre AS sala_nombre,
+              s.id AS sede_id, s.nombre AS sede_nombre
+         FROM homenajes_sala h
+    LEFT JOIN salas_velacion sv ON sv.id = h.sala_id
+    LEFT JOIN sedes s           ON s.id = sv.sede_id
+        WHERE h.id = ?`,
+      [id]
+    )
+    if (!prev.length) return res.status(404).json({ mensaje: 'Homenaje no encontrado' })
+    const actual = prev[0]
+
+    // Un homenaje finalizado ya no está en ninguna sala: la salida se firmó y
+    // el ser querido salió de la sede. Moverlo no traslada nada, reescribe
+    // dónde ocurrió una velación que ya pasó, y de ahí viven los informes de
+    // visitas y el R-22. Si lo que hay es un error de registro, el camino es
+    // el desbloqueo administrativo de la salida, que ya existe y ya audita.
+    if (actual.estado === 'FINALIZADO') {
+      return res.status(409).json({
+        mensaje: 'Este homenaje ya está finalizado: la velación terminó y no se puede mover de sala.',
+        estado: actual.estado,
+      })
+    }
+
+    const nuevaSalaId = parseInt(sala_id, 10)
+    if (nuevaSalaId === actual.sala_id) {
+      return res.status(400).json({
+        mensaje: 'El homenaje ya está en esa sala.',
+        campo: 'sala_id',
+      })
+    }
+
+    const [[sala]] = await db.query(
+      'SELECT id FROM salas_velacion WHERE id = ?', [nuevaSalaId]
+    )
+    if (!sala) return res.status(404).json({ mensaje: 'Sala no encontrada' })
+
+    // La auditoría va ANTES del UPDATE, igual que en los desbloqueos de
+    // ingreso/salida: si falla el rastro, el homenaje no se mueve. Preferimos
+    // no mover a mover sin que quede escrito quién y por qué.
+    await insertarAuditoria(id, 'CAMBIO_SALA', 'UPDATE', {
+      sala_id:     actual.sala_id,
+      sala_codigo: actual.sala_codigo,
+      sala_nombre: actual.sala_nombre,
+      sede_id:     actual.sede_id,
+      sede_nombre: actual.sede_nombre,
+      estado:      actual.estado,
+    }, motivo.trim(), req)
+
+    await db.query('UPDATE homenajes_sala SET sala_id = ? WHERE id = ?', [nuevaSalaId, id])
+
+    const [rows] = await db.query(
+      `SELECT h.*, sv.codigo AS sala_codigo, sv.nombre AS sala_nombre,
+              s.nombre AS sede_nombre, s.codigo AS sede_codigo
+         FROM homenajes_sala h
+    LEFT JOIN salas_velacion sv ON sv.id = h.sala_id
+    LEFT JOIN sedes s           ON s.id = sv.sede_id
+        WHERE h.id = ?`,
+      [id]
+    )
+
+    res.json({ ok: true, homenaje: rows[0], sala_anterior: actual.sala_nombre })
+  } catch (err) { next(err) }
+}
+
 // POST /api/h360/homenajes-sala/:id/novedades
 // Se registra y se asigna a un asistente_tanatologo. La resolución —actividad
 // y firmas— la hace el asistente vía /novedades-externas, igual que en
@@ -506,4 +603,5 @@ async function obtenerAuditoria(req, res, next) {
 }
 
 module.exports = { listar, obtener, crear, guardarIngreso, guardarSalida, agregarVisita,
-                   listarVisitas, actualizarVisita, agregarNovedad, actualizarNovedad, obtenerAuditoria }
+                   listarVisitas, actualizarVisita, cambiarSala,
+                   agregarNovedad, actualizarNovedad, obtenerAuditoria }
