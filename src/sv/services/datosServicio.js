@@ -13,6 +13,12 @@ const karingsoft = require('../../h360/services/karingsoft.service');
 const logger = require('../../utils/logger');
 
 const ERP_ERROR = 'No se pudieron leer los datos del ERP.';
+// GenFlow corta la petición a los 15 s. Si el ERP tarda más (conexión caída:
+// ~15 s; consulta lenta: hasta 20 s), el navegador se rendiría antes de recibir
+// el aviso y perdería también las exequias de H360. Con este tope el backend
+// siempre alcanza a contestar con erp_error.
+const TIEMPO_ERP_MS = 10000;
+const TOPE = Symbol('tope');
 const TIPO_EXEQUIA = { EXEQUIA: 'Exequia', CEREMONIA: 'Ceremonia' };
 
 function textoONull(valor) {
@@ -36,11 +42,26 @@ async function leerErp(contratos) {
     logger.warn('[SALA_SERVICIOS] el ERP no está configurado (KS_HOST, KS_DATABASE, KS_USER)');
     return { resumen: {}, error: ERP_ERROR };
   }
+  const inicio = Date.now();
+  let temporizador;
+  const lectura = karingsoft.resumenServicios(contratos);
+  lectura.catch(() => {}); // si pierde la carrera y luego falla, no queda sin atender
+  const tope = new Promise((resolve) => {
+    temporizador = setTimeout(() => resolve(TOPE), TIEMPO_ERP_MS);
+  });
   try {
-    return { resumen: await karingsoft.resumenServicios(contratos), error: null };
+    const resumen = await Promise.race([lectura, tope]);
+    if (resumen === TOPE) {
+      logger.error('[SALA_SERVICIOS] el ERP no respondió en ' + TIEMPO_ERP_MS / 1000 + ' s');
+      return { resumen: {}, error: ERP_ERROR };
+    }
+    logger.info('[SALA_SERVICIOS] erp n=' + contratos.length + ' ms=' + (Date.now() - inicio));
+    return { resumen, error: null };
   } catch (err) {
     logger.error('[SALA_SERVICIOS] no se pudieron leer los datos del ERP: ' + err.message);
     return { resumen: {}, error: ERP_ERROR };
+  } finally {
+    clearTimeout(temporizador);
   }
 }
 

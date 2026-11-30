@@ -131,4 +131,49 @@ describe('datosServicio.armar', () => {
     expect(await datosServicio.armar([])).toEqual({ erp_error: null, servicios: {} });
     expect(ks.resumenServicios).not.toHaveBeenCalled();
   });
+
+  describe('tope de tiempo del ERP', () => {
+    afterEach(() => jest.useRealTimers());
+
+    test('si el ERP no responde en 10 s: erp_error, aviso en el log y las exequias de H360 igual', async () => {
+      jest.useFakeTimers();
+      ks.resumenServicios.mockReturnValue(new Promise(() => {}));
+      repo.exequiasDe.mockResolvedValue([EXQ()]);
+      const pendiente = datosServicio.armar([H(55)]);
+      await jest.advanceTimersByTimeAsync(10000);
+      const r = await pendiente;
+      expect(r.erp_error).toBe(ERP_ERROR);
+      expect(r.servicios[55].exequias[0].origen).toBe('H360');
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('no respondió en 10 s'));
+    });
+
+    test('si el ERP responde a tiempo no hay aviso de tope y se registra solo el tamaño y los ms', async () => {
+      ks.resumenServicios.mockResolvedValue({ 'C-55': ORDEN() });
+      const r = await datosServicio.armar([H(55)]);
+      expect(r.erp_error).toBeNull();
+      expect(logger.error).not.toHaveBeenCalled();
+      expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^\[SALA_SERVICIOS\] erp n=1 ms=\d+$/));
+    });
+
+    test('un rechazo tardío del ERP, ya vencido el tope, no queda sin atender', async () => {
+      jest.useFakeTimers();
+      let rechazar;
+      ks.resumenServicios.mockReturnValue(new Promise((_, rej) => { rechazar = rej; }));
+      const sinAtender = jest.fn();
+      process.on('unhandledRejection', sinAtender);
+      try {
+        const pendiente = datosServicio.armar([H(55)]);
+        await jest.advanceTimersByTimeAsync(10000);
+        const r = await pendiente;
+        expect(r.erp_error).toBe(ERP_ERROR);
+        rechazar(new Error('tarde'));
+        jest.useRealTimers();
+        await new Promise((resolve) => setImmediate(resolve));
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(sinAtender).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', sinAtender);
+      }
+    });
+  });
 });
