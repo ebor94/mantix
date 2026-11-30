@@ -11,7 +11,8 @@ jest.mock('../src/sv/services/prospectos.service', () => ({
   list: jest.fn(), obtenerCompleto: jest.fn(), actualizar: jest.fn(), obtenerAlcance: jest.fn()
 }));
 jest.mock('../src/sv/services/gestiones.service', () => ({
-  crear: jest.fn(), historial: jest.fn(), resumenDia: jest.fn()
+  crear: jest.fn(), historial: jest.fn(), resumenDia: jest.fn(),
+  canalPermitido: jest.fn().mockResolvedValue(true)
 }));
 
 const prospectos = require('../src/sv/services/prospectos.service');
