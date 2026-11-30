@@ -5,9 +5,10 @@
  */
 const { Op, fn, col, literal } = require('sequelize');
 const {
-  sequelize, SvGestion, SvProspecto, SvResultado, SvEstado, SvUsuario
+  sequelize, SvGestion, SvProspecto, SvResultado, SvEstado, SvUsuario, SvArea
 } = require('../models');
 const { rangoDia } = require('../utils/fechas');
+const { AREAS } = require('../config/constants');
 const recuperacionAuto = require('./recuperacionAuto.service');
 const ventas = require('./ventas.service');
 const logger = require('../../utils/logger');
@@ -167,4 +168,14 @@ async function resumenDia(asesorId, fecha) {
   return rows[0] || { total: 0, positivas: 0, llamadas: 0, presenciales: 0 };
 }
 
-module.exports = { crear, historial, resumenDia };
+const CANAL_WHATSAPP = 'whatsapp';
+
+// WhatsApp es un canal solo de Prenecesidad (spec 2026-11-30). Los demás
+// canales valen en todas las áreas y no consultan nada.
+async function canalPermitido(canal, areaId) {
+  if (canal !== CANAL_WHATSAPP) return true;
+  const area = await SvArea.findByPk(areaId, { attributes: ['area_codigo'] });
+  return area?.area_codigo === AREAS.PRENEC;
+}
+
+module.exports = { crear, historial, resumenDia, canalPermitido };

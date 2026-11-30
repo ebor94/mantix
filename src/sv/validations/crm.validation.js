@@ -129,7 +129,7 @@ const gestiones = {
     // registra (validate usa stripUnknown, así que si llega se descarta).
     gest_resultado_id:    Joi.number().integer().allow(null),
     gest_estado_nuevo_id: Joi.number().integer().allow(null),
-    gest_canal:           Joi.string().valid('llamada', 'presencial', 'correo').default('llamada'),
+    gest_canal:           Joi.string().valid('llamada', 'whatsapp', 'presencial', 'correo').default('llamada'),
     gest_comentario:      Joi.string().allow('', null),
     gest_duracion_seg:    Joi.number().integer().min(0).allow(null),
     gest_prox_fecha:      diaISO.allow(null),

@@ -8,7 +8,7 @@ const request = require('supertest');
 jest.mock('../src/sv/models', () => ({ SvUsuario: { findAll: jest.fn() } }));
 jest.mock('../src/sv/services/prospectos.service', () => ({ obtenerAlcance: jest.fn() }));
 jest.mock('../src/sv/services/gestiones.service', () => ({
-  crear: jest.fn(), historial: jest.fn(), resumenDia: jest.fn()
+  crear: jest.fn(), historial: jest.fn(), resumenDia: jest.fn(), canalPermitido: jest.fn()
 }));
 
 const { SvUsuario } = require('../src/sv/models');
@@ -78,6 +78,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   prospectos.obtenerAlcance.mockImplementation(async (id) => PROSPECTOS[id] || null);
   gestiones.crear.mockResolvedValue({ gest_id: 1 });
+  gestiones.canalPermitido.mockResolvedValue(true);
   gestiones.historial.mockResolvedValue({ items: [], total: 0, page: 1, limit: 20, hasMore: false });
   gestiones.resumenDia.mockResolvedValue({ total: 0, positivas: 0, llamadas: 0, presenciales: 0 });
   SvUsuario.findAll.mockResolvedValue([]);
@@ -312,5 +313,46 @@ describe('POST /api/sv/gestiones — quitar_prox', () => {
     const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...GESTION, quitar_prox: 'quizás' });
     expect(r.status).toBe(422);
     expect(gestiones.crear).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/sv/gestiones — canal WhatsApp', () => {
+  test('whatsapp en un prospecto de Prenecesidad → 201', async () => {
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...GESTION, gest_canal: 'whatsapp' });
+    expect(r.status).toBe(201);
+    expect(gestiones.canalPermitido).toHaveBeenCalledWith('whatsapp', 1);
+    expect(gestiones.crear).toHaveBeenCalledWith(expect.objectContaining({ gest_canal: 'whatsapp' }), 10);
+  });
+
+  test('whatsapp en un prospecto de otra área → 422 con el mensaje y no registra', async () => {
+    gestiones.canalPermitido.mockResolvedValue(false);
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...GESTION, gest_canal: 'whatsapp' });
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({
+      success: false, error: 'VALIDATION_ERROR', message: 'El canal WhatsApp solo está disponible en Prenecesidad'
+    });
+    expect(gestiones.crear).not.toHaveBeenCalled();
+  });
+
+  test('un canal inventado sigue dando 422 Datos inválidos sin consultar el prospecto', async () => {
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...GESTION, gest_canal: 'sms' });
+    expect(r.status).toBe(422);
+    expect(r.body.message).toBe('Datos inválidos');
+    expect(prospectos.obtenerAlcance).not.toHaveBeenCalled();
+    expect(gestiones.crear).not.toHaveBeenCalled();
+  });
+
+  test('fuera de alcance responde 403 antes de mirar el canal', async () => {
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones')
+      .send({ ...GESTION, gest_prosp_id: 101, gest_canal: 'whatsapp' });
+    expect(r.status).toBe(403);
+    expect(gestiones.canalPermitido).not.toHaveBeenCalled();
+    expect(gestiones.crear).not.toHaveBeenCalled();
+  });
+
+  test('los canales de siempre también pasan por la regla con el área del prospecto', async () => {
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send(GESTION);
+    expect(r.status).toBe(201);
+    expect(gestiones.canalPermitido).toHaveBeenCalledWith('llamada', 1);
   });
 });

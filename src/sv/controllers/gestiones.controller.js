@@ -33,7 +33,12 @@ async function create(req, res, next) {
   try {
     // Registrar una venta exige el alcance de ventas: el director y el gerente, solo en sus áreas.
     const alcance = req.body.venta ? fueraDeAlcanceVentas : fueraDeAlcance;
-    if (!(await prospectoVisible(req, res, req.body.gest_prosp_id, alcance))) return;
+    const p = await prospectoVisible(req, res, req.body.gest_prosp_id, alcance);
+    if (!p) return;
+    // WhatsApp solo en Prenecesidad; se mira después del alcance para no revelar el área de un prospecto ajeno.
+    if (!(await gestiones.canalPermitido(req.body.gest_canal, p.prosp_area_id))) {
+      return fail(res, 422, ERROR_CODES.VALIDATION_ERROR, 'El canal WhatsApp solo está disponible en Prenecesidad');
+    }
     const g = await gestiones.crear(req.body, req.user.usr_id);
     return created(res, g);
   } catch (e) {
