@@ -124,7 +124,7 @@ describe('rutas reales con validate', () => {
   });
 
   test('PUT /prospectos/:id entrega el texto al servicio', async () => {
-    const r = await request(await app()).put('/prospectos/5').send({ prosp_prox_gestion_fecha: '2026-11-28' }, 10);
+    const r = await request(await app()).put('/prospectos/5').send({ prosp_prox_gestion_fecha: '2026-11-28' });
     expect(r.status).toBe(200);
     expect(prospectos.actualizar).toHaveBeenCalledWith(5, { prosp_prox_gestion_fecha: '2026-11-28' }, 10);
   });

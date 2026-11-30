@@ -17,6 +17,7 @@ const {
 } = require('../models');
 const { normalizar, esValido } = require('../utils/telefono');
 const { registrarCambios } = require('./cambiosDatos.service');
+const { diaBogotaISO } = require('../utils/fechas');
 
 // Campos que se editan por PUT /personas/:id y que quedan en el registro de cambios.
 // persona_telefono_norm no está: se deriva del principal.
@@ -204,6 +205,11 @@ async function actualizar(id, payload, usrId) {
     }
 
     const antes = Object.fromEntries(CAMPOS_PERSONA.map((k) => [k, persona[k]]));
+    // La BD entrega DATEONLY como Date por el typeCast propio de database.js;
+    // el registro de cambios guarda el día como 'YYYY-MM-DD'.
+    if (antes.persona_fecha_nacimiento instanceof Date) {
+      antes.persona_fecha_nacimiento = diaBogotaISO(antes.persona_fecha_nacimiento);
+    }
     await persona.update(datos, { transaction: t });
     await registrarCambios({
       entidad: 'persona', entidadId: id, usrId, campos: CAMPOS_PERSONA,

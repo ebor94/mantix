@@ -184,6 +184,32 @@ describe('actualizar', () => {
     ], { transaction: t });
   });
 
+  describe('fecha de nacimiento leída como Date', () => {
+    beforeEach(() => {
+      p = guardada({ persona_fecha_nacimiento: new Date('1958-03-14T05:00:00Z') });
+      SvPersona.findByPk.mockResolvedValue(p);
+    });
+
+    test('reenviar el mismo día no registra cambio', async () => {
+      await personas.actualizar(1, { persona_fecha_nacimiento: '1958-03-14' }, 10);
+      expect(SvCambioDato.bulkCreate).not.toHaveBeenCalled();
+    });
+
+    test('un día distinto se registra como YYYY-MM-DD', async () => {
+      await personas.actualizar(1, { persona_fecha_nacimiento: '1960-01-01' }, 10);
+      expect(SvCambioDato.bulkCreate).toHaveBeenCalledWith([
+        { cd_entidad: 'persona', cd_entidad_id: 1, cd_campo: 'persona_fecha_nacimiento', cd_antes: '1958-03-14', cd_despues: '1960-01-01', cd_usr_id: 10 }
+      ], { transaction: t });
+    });
+
+    test('vaciar la fecha deja el día anterior y null', async () => {
+      await personas.actualizar(1, { persona_fecha_nacimiento: '' }, 10);
+      expect(SvCambioDato.bulkCreate).toHaveBeenCalledWith([
+        { cd_entidad: 'persona', cd_entidad_id: 1, cd_campo: 'persona_fecha_nacimiento', cd_antes: '1958-03-14', cd_despues: null, cd_usr_id: 10 }
+      ], { transaction: t });
+    });
+  });
+
   test('sin cambios reales no escribe registro y confirma', async () => {
     await personas.actualizar(1, { persona_nombre: 'ANA RUIZ', persona_barrio: '' }, 10);
     expect(SvCambioDato.bulkCreate).not.toHaveBeenCalled();
