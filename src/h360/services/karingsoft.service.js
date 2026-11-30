@@ -339,6 +339,16 @@ async function itemsR34(ordenServicio) {
   }
 }
 
+/* Lugar del destino final de una orden: los cementerios propios por su nombre
+   fijo y si no, el proveedor o el nombre del servicio. Lo usan la licencia de
+   inhumación y el resumen de las salas de Prenecesidad; las dos consultas
+   exponen el servicio de destino como «df», con las columnas servicio_desc y
+   tercero_nombre. Es una sola constante para que las dos digan lo mismo. */
+const LUGAR_DESTINO_FINAL = `CASE WHEN df.servicio_desc LIKE '%Olivos%'    THEN 'JARDINES LOS OLIVOS'
+               WHEN df.servicio_desc LIKE '%Esperanza%' THEN 'JARDINES LA ESPERANZA'
+               WHEN df.servicio_desc LIKE '%Pamplona%'  THEN 'JARDINES DE PAMPLONA'
+               ELSE ISNULL(df.tercero_nombre, df.servicio_desc) END`
+
 /**
  * ═══ Licencia de inhumación DANE (forma D631) ═══════════════════════════
  *
@@ -405,10 +415,7 @@ SELECT
     RIGHT('0' + CAST(CASE WHEN b.dias < 1 THEN b.horas WHEN b.meses_cumplidos < 1 THEN b.dias
                           WHEN b.anos_cumplidos < 2 THEN b.meses_cumplidos ELSE b.anos_cumplidos END AS varchar), 2) AS edad_valor,
     CAST(b.edad_fallecimiento AS int) AS edad_registrada_en_orden,
-    UPPER(CASE WHEN df.servicio_desc LIKE '%Olivos%'    THEN 'JARDINES LOS OLIVOS'
-               WHEN df.servicio_desc LIKE '%Esperanza%' THEN 'JARDINES LA ESPERANZA'
-               WHEN df.servicio_desc LIKE '%Pamplona%'  THEN 'JARDINES DE PAMPLONA'
-               ELSE ISNULL(df.tercero_nombre, df.servicio_desc) END)
+    UPPER(${LUGAR_DESTINO_FINAL})
       + ' / ' +
     CASE b.inhumacion WHEN 'I' THEN 'INHUMACION' WHEN 'C' THEN 'CREMACION' WHEN 'T' THEN 'TRASLADO' ELSE '' END AS permiso_inhumar_en,
     df.servicio_desc  AS servicio_destino_final,
@@ -729,5 +736,115 @@ async function buscarOrdenes({ contrato, nombre, fechaDesde, fechaHasta } = {}) 
   return r.recordset
 }
 
+/* ── Salas de velación de Prenecesidad (GenFlow): resumen del servicio ────── */
+
+/* Tope de contratos de resumenServicios: el LIMIT de la lista de homenajes en
+   curso de sv (homenajesSala.repo.listarEnCurso). Es una constante, nunca un
+   valor que llegue de fuera. */
+const TOPE_RESUMEN = 200
+
+const DESTINO_FINAL = { I: 'Inhumación', C: 'Cremación', T: 'Traslado' }
+
+function textoONull(valor) {
+  const t = String(valor ?? '').trim()
+  return t || null
+}
+
+/* Los contratos que vale la pena preguntar: sin espacios, sin vacíos, sin
+   repetidos y que quepan en el VarChar(20) de orden_servicio. Uno más largo no
+   puede ser una orden del ERP: se descarta para que no tumbe la lectura de los
+   demás (parametrosDe lanzaría por él). */
+function contratosValidos(contratos) {
+  const vistos = new Set()
+  for (const c of contratos ?? []) {
+    const t = String(c ?? '').trim()
+    if (t && t.length <= MAX_CONTRATO) vistos.add(t)
+  }
+  return [...vistos]
+}
+
+/* La orden (tipo_documento 50) de cada contrato, con su primera exequia (el
+   servicio 170, como en el R-34) y el servicio de destino final elegido como
+   en la licencia de inhumación. Las fechas salen como texto: un Date se
+   serializaría en UTC y en Bogotá caería el día anterior. */
+function consultaResumen(parametros) {
+  return `
+SELECT o.orden_servicio,
+       RTRIM(o.descripcion_tipos_servicio)       AS tipo_servicio,
+       RTRIM(o.descripcion_convenio)             AS convenio,
+       o.inhumacion                              AS destino_codigo,
+       LTRIM(RTRIM(ISNULL(o.observaciones, ''))) AS observaciones,
+       ex.tercero_nombre                         AS exequia_lugar,
+       CONVERT(varchar(10), ex.fecha, 23)        AS exequia_fecha,
+       LTRIM(RTRIM(CASE WHEN CHARINDEX('-', ex.observacion) > 0
+                        THEN LEFT(ex.observacion, CHARINDEX('-', ex.observacion) - 1)
+                        ELSE ex.observacion END)) AS exequia_hora_cruda,
+       RTRIM(${LUGAR_DESTINO_FINAL}) AS destino_lugar
+  FROM salas_ordenes_view o
+  OUTER APPLY (SELECT TOP 1 d.fecha, d.observacion, RTRIM(t.nombre) AS tercero_nombre
+                 FROM salas_ordenes_detalle d
+                 LEFT JOIN terceros t ON t.compania = 1 AND CAST(t.tercero AS varchar(30)) = d.tercero
+                WHERE d.orden_servicio = o.orden_servicio AND d.servicio = '170'
+                ORDER BY d.fecha, d.contador) ex
+  OUTER APPLY (SELECT TOP 1 s.descripcion AS servicio_desc, RTRIM(t.nombre) AS tercero_nombre
+                 FROM salas_ordenes_detalle d
+                 JOIN salas_servicios s ON CAST(s.servicio AS varchar(30)) = d.servicio
+                 LEFT JOIN terceros t ON t.compania = 1 AND CAST(t.tercero AS varchar(30)) = d.tercero
+                WHERE d.orden_servicio = o.orden_servicio
+                  AND s.servicio_categoria = 4 AND d.servicio <> '104'
+                ORDER BY CASE WHEN t.nombre IS NOT NULL THEN 0 ELSE 1 END, d.contador) df
+ WHERE o.tipo_documento = 50
+   AND o.orden_servicio IN (${parametros})`
+}
+
+function armarResumen(fila) {
+  const codigo = textoONull(fila.destino_codigo)
+  const tipo = codigo ? (DESTINO_FINAL[codigo] || codigo) : null
+  const lugar = textoONull(fila.destino_lugar)
+  const exequia = {
+    fecha: textoONull(fila.exequia_fecha),
+    hora:  normalizarHora(fila.exequia_hora_cruda),
+    lugar: textoONull(fila.exequia_lugar),
+  }
+  return {
+    tipo_servicio: textoONull(fila.tipo_servicio),
+    convenio:      textoONull(fila.convenio),
+    destino_final: tipo || lugar ? { tipo, lugar } : null,
+    observaciones: textoONull(fila.observaciones),
+    exequia:       exequia.fecha || exequia.hora || exequia.lugar ? exequia : null,
+  }
+}
+
+/**
+ * Resumen de la orden de servicio de cada contrato, para las tarjetas de las
+ * salas de velación de Prenecesidad: tipo de servicio, convenio, destino final,
+ * observaciones y la exequia que registró el ERP. Una sola consulta para todos.
+ *
+ * Devuelve un objeto con el contrato (sin espacios) como clave; un contrato
+ * que el ERP no conoce no aparece. Sin contratos válidos devuelve {} sin pedir
+ * la conexión. Con más de TOPE_RESUMEN lanza malUso (400) antes de conectar.
+ */
+async function resumenServicios(contratos) {
+  const validos = contratosValidos(contratos)
+  if (!validos.length) return {}
+  if (validos.length > TOPE_RESUMEN)
+    throw malUso(`resumenServicios: admite como máximo ${TOPE_RESUMEN} contratos y llegaron ${validos.length}`)
+
+  const p = parametrosDe('resumenServicios')
+  validos.forEach((c, i) => p.texto(`p_c${i}`, 'contrato', MAX_CONTRATO, c))
+  const pool = await obtenerPool()
+  const r = await p.atarA(pool.request())
+    .query(consultaResumen(validos.map((_, i) => `@p_c${i}`).join(', ')))
+
+  const resumen = {}
+  for (const fila of r.recordset) {
+    const contrato = String(fila.orden_servicio ?? '').trim()
+    if (!contrato || resumen[contrato]) continue      // dos filas del mismo contrato: vale la primera
+    resumen[contrato] = armarResumen(fila)
+  }
+  return resumen
+}
+
 module.exports = { formatoR13, itemsR34, licenciaInhumacion, ordenServicio,
-  ordenesDelRango, buscarOrdenes, TOPE_BUSQUEDA, normalizarHora, configurado, ETIQUETA_GRUPO }
+  ordenesDelRango, buscarOrdenes, TOPE_BUSQUEDA, normalizarHora, configurado, ETIQUETA_GRUPO,
+  resumenServicios, TOPE_RESUMEN }
