@@ -59,7 +59,9 @@ const db = {
   SvVentaItem:               require('./VentaItem')(sequelize, Sequelize.DataTypes),
   SvVentaCambio:             require('./VentaCambio')(sequelize, Sequelize.DataTypes),
   // ─── Presupuesto mensual por asesor y categoría (migración 028) ───
-  SvPresupuesto:             require('./Presupuesto')(sequelize, Sequelize.DataTypes)
+  SvPresupuesto:             require('./Presupuesto')(sequelize, Sequelize.DataTypes),
+  // ─── Registro de cambios en los datos de personas y prospectos (migración 030) ───
+  SvCambioDato:              require('./CambioDato')(sequelize, Sequelize.DataTypes)
 };
 
 // Asociaciones
