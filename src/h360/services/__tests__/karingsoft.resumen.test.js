@@ -119,6 +119,19 @@ describe('resumenServicios: qué lee del ERP', () => {
     expect(sql).toMatch(/ORDER BY CASE WHEN t\.nombre IS NOT NULL THEN 0 ELSE 1 END, d\.contador\) df/)
   })
 
+  test('la exequia del ERP es la primera por fecha y orden del detalle', async () => {
+    await ks.resumenServicios(['A-1'])
+    expect(plano(consultas[0].sql)).toMatch(/ORDER BY d\.fecha, d\.contador\) ex\b/)
+  })
+
+  // LUGAR_DESTINO_FINAL lee df.servicio_desc y df.tercero_nombre: si el APPLY
+  // cambia esos alias, la consulta falla en producción y las pruebas no lo verían.
+  test('el destino expone servicio_desc y tercero_nombre, que usa la expresión del lugar', async () => {
+    await ks.resumenServicios(['A-1'])
+    const sql = plano(consultas[0].sql)
+    expect(sql).toMatch(/SELECT TOP 1 s\.descripcion AS servicio_desc, RTRIM\(t\.nombre\) AS tercero_nombre FROM salas_ordenes_detalle d JOIN salas_servicios s/)
+  })
+
   // Una fecha que sale como Date se serializa en UTC y en Bogotá cae el día anterior.
   test('la fecha de la exequia sale como texto YYYY-MM-DD y la hora es lo que va antes del guion', async () => {
     await ks.resumenServicios(['A-1'])
