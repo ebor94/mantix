@@ -100,7 +100,7 @@ async function create(req, res, next) {
 
 async function update(req, res, next) {
   try {
-    const persona = await personas.actualizar(req.personaId, req.body);
+    const persona = await personas.actualizar(req.personaId, req.body, req.user.usr_id);
     return ok(res, persona);
   } catch (e) {
     if (e.code === 'DUPLICATE_PHONE') {

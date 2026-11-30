@@ -2,9 +2,9 @@
  * sv/routes/personas.routes.js
  * Montado en /api/sv/personas detrás de svAuth + svAreaGuard (routes/index.js).
  * Las rutas con :id exigen relación con la persona (ctrl.exigirRelacion). El
- * historial cross-área y PUT además exigen nivel ≤ 3 (el historial, igual que la
- * pantalla del frontend). En PUT el nivel y la relación se verifican antes de
- * validar el cuerpo.
+ * historial cross-área además exige nivel ≤ 3, igual que la pantalla del
+ * frontend. PUT no exige nivel: el asesor corrige los datos de sus clientes
+ * desde la ficha. La relación se verifica antes de validar el cuerpo.
  */
 const router = require('express').Router();
 const ctrl = require('../controllers/personas.controller');
@@ -18,6 +18,6 @@ router.get ('/:id',                    ctrl.exigirRelacion, ctrl.getOne);
 router.get ('/:id/prospectos-activos', ctrl.exigirRelacion, ctrl.prospectosActivos);
 router.get ('/:id/historial-completo', authorizeLevel(NIVELES.SUPERVISOR), ctrl.exigirRelacion, ctrl.historialCompleto);
 router.post('/',                       validate(v.personas.create), ctrl.create);
-router.put ('/:id',                    authorizeLevel(NIVELES.SUPERVISOR), ctrl.exigirRelacion, validate(v.personas.update), ctrl.update);
+router.put ('/:id',                    ctrl.exigirRelacion, validate(v.personas.update), ctrl.update);
 
 module.exports = router;

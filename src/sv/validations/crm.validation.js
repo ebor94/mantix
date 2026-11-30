@@ -4,6 +4,10 @@
  */
 const Joi = require('joi');
 const { diaISO } = require('./comunes');
+const { hoyBogotaISO } = require('../utils/fechas');
+
+// Fecha de nacimiento: día sin hora y no posterior a hoy en Colombia.
+const diaNacimiento = diaISO.custom((dia, helpers) => (dia > hoyBogotaISO() ? helpers.error('any.invalid') : dia));
 const ventas = require('./ventas.validation');
 
 const personas = {
@@ -32,7 +36,9 @@ const personas = {
     persona_documento_num:      Joi.string().max(20).allow('', null),
     persona_direccion:          Joi.string().max(250).allow('', null),
     persona_barrio:             Joi.string().max(100).allow('', null),
-    persona_ciudad:             Joi.string().max(80)
+    persona_ciudad:             Joi.string().max(80).allow('', null),
+    persona_fecha_nacimiento:   diaNacimiento.allow('', null),
+    persona_genero:             Joi.string().valid('M', 'F', 'N').allow('', null)
   }).min(1)
 };
 

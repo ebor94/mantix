@@ -2,6 +2,7 @@
  * sv/services/personas.service.js
  * CRUD + anti-duplicados de personas naturales.
  * El UNIQUE real es sobre persona_telefono_norm.
+ * actualizar registra cada cambio en sv_crm_cambios_datos (cambiosDatos.service).
  *
  * Cross-área:
  * - prospectosActivos(personaId): prospectos activos del cliente en todas las áreas,
@@ -11,10 +12,21 @@
  *   tiene relación con la persona (utils/alcancePersona)
  */
 const {
-  SvPersona, SvProspecto, SvGestion, SvArea, SvGrupo, SvEstado,
+  sequelize, SvPersona, SvProspecto, SvGestion, SvArea, SvGrupo, SvEstado,
   SvUsuario, SvResultado, SvEmpresa
 } = require('../models');
 const { normalizar, esValido } = require('../utils/telefono');
+const { registrarCambios } = require('./cambiosDatos.service');
+
+// Campos que se editan por PUT /personas/:id y que quedan en el registro de cambios.
+// persona_telefono_norm no está: se deriva del principal.
+const CAMPOS_PERSONA = [
+  'persona_nombre', 'persona_apellido', 'persona_telefono_principal', 'persona_telefono_alterno',
+  'persona_email', 'persona_documento_tipo', 'persona_documento_num', 'persona_direccion',
+  'persona_barrio', 'persona_ciudad', 'persona_fecha_nacimiento', 'persona_genero'
+];
+
+const vacio = (v) => v === undefined || v === null || String(v).trim() === '';
 
 class DuplicateError extends Error {
   constructor(persona, prospectosActivos = []) {
@@ -155,25 +167,54 @@ async function crear(payload) {
   });
 }
 
-async function actualizar(id, payload) {
-  const persona = await SvPersona.findByPk(id);
-  if (!persona) { const e = new Error('Persona no encontrada'); e.code = 'NOT_FOUND'; throw e; }
+/**
+ * Actualiza los datos de la persona y registra cada campo que cambió, todo en una
+ * transacción. Si cambia el número normalizado del principal, se valida, se revisa
+ * que no sea de otra persona (DUPLICATE_PHONE) y el número anterior pasa al alterno
+ * cuando este queda vacío o es el mismo número nuevo (intercambio).
+ */
+async function actualizar(id, payload, usrId) {
+  const t = await sequelize.transaction();
+  try {
+    const persona = await SvPersona.findByPk(id, { transaction: t, lock: true });
+    if (!persona) { const e = new Error('Persona no encontrada'); e.code = 'NOT_FOUND'; throw e; }
 
-  // Si cambia el teléfono, re-normalizar y validar UNIQUE
-  if (payload.persona_telefono_principal && payload.persona_telefono_principal !== persona.persona_telefono_principal) {
-    const norm = normalizar(payload.persona_telefono_principal);
-    if (!norm || !esValido(payload.persona_telefono_principal)) {
-      const e = new Error('Teléfono inválido'); e.code = 'VALIDATION_ERROR'; throw e;
+    const datos = {};
+    for (const k of CAMPOS_PERSONA) if (payload[k] !== undefined) datos[k] = payload[k];
+    for (const k of ['persona_fecha_nacimiento', 'persona_genero']) if (datos[k] === '') datos[k] = null;
+
+    if (datos.persona_telefono_principal !== undefined) {
+      const norm = normalizar(datos.persona_telefono_principal);
+      if (norm !== persona.persona_telefono_norm) {
+        if (!norm || !esValido(datos.persona_telefono_principal)) {
+          const e = new Error('Teléfono inválido'); e.code = 'VALIDATION_ERROR'; throw e;
+        }
+        const otra = await SvPersona.findOne({ where: { persona_telefono_norm: norm }, transaction: t });
+        if (otra && otra.persona_id !== id) {
+          throw new DuplicateError(otra, await prospectosActivos(otra.persona_id));
+        }
+        datos.persona_telefono_norm = norm;
+        const alterno = datos.persona_telefono_alterno !== undefined
+          ? datos.persona_telefono_alterno
+          : persona.persona_telefono_alterno;
+        if (vacio(alterno) || normalizar(alterno) === norm) {
+          datos.persona_telefono_alterno = persona.persona_telefono_principal;
+        }
+      }
     }
-    const otra = await SvPersona.findOne({ where: { persona_telefono_norm: norm } });
-    if (otra && otra.persona_id !== id) {
-      const prosp = await prospectosActivos(otra.persona_id);
-      throw new DuplicateError(otra, prosp);
-    }
-    payload.persona_telefono_norm = norm;
+
+    const antes = Object.fromEntries(CAMPOS_PERSONA.map((k) => [k, persona[k]]));
+    await persona.update(datos, { transaction: t });
+    await registrarCambios({
+      entidad: 'persona', entidadId: id, usrId, campos: CAMPOS_PERSONA,
+      antes, despues: { ...antes, ...datos }, transaction: t
+    });
+    await t.commit();
+    return persona;
+  } catch (e) {
+    await t.rollback();
+    throw e;
   }
-  await persona.update(payload);
-  return persona;
 }
 
 async function obtener(id) {

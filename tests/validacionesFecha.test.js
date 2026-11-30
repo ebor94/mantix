@@ -49,7 +49,9 @@ const CAMPOS = [
   ['eventosMulti.crearEvento · slots[0].fecha', multi.crearEvento, ['slots', 0, 'fecha'],
     v => ({ ...EVENTO, slots: [{ fecha: v, hora_inicio: '09:00', hora_fin: '10:00' }] }), false],
   ['eventosMulti.actualizarEvento · slots[0].fecha', multi.actualizarEvento, ['slots', 0, 'fecha'],
-    v => ({ slots: [{ fecha: v, hora_inicio: '09:00', hora_fin: '10:00' }] }), false]
+    v => ({ slots: [{ fecha: v, hora_inicio: '09:00', hora_fin: '10:00' }] }), false],
+  ['crm.personas.update · persona_fecha_nacimiento', crm.personas.update, ['persona_fecha_nacimiento'],
+    v => ({ persona_fecha_nacimiento: v }), true]
 ];
 
 const leer = (obj, ruta) => ruta.reduce((o, k) => o?.[k], obj);

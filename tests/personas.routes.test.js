@@ -154,29 +154,39 @@ describe('GET /:id y GET /:id/prospectos-activos exigen relación', () => {
 
 });
 
-describe('PUT /:id: supervisión con relación', () => {
+describe('PUT /:id: cualquier nivel con relación', () => {
   const url = (id) => `/api/sv/personas/${id}`;
   const CUERPO = { persona_nombre: 'Ana María' };
-  const NIVEL = { success: false, error: 'FORBIDDEN', message: 'Nivel insuficiente (requerido: <= 3)' };
 
-  test('asesor, aun con un prospecto propio de la persona → 403 de nivel', async () => {
+  test('asesor con un prospecto propio de la persona → 200 y el servicio recibe su usuario', async () => {
     const r = await request(await app(ASESOR)).put(url(1)).send(CUERPO);
+    expect(r.status).toBe(200);
+    expect(personas.actualizar).toHaveBeenCalledWith(1, CUERPO, 10);
+  });
+
+  test('asesor sin prospectos propios de la persona → 403 y no escribe', async () => {
+    const r = await request(await app(ASESOR)).put(url(2)).send(CUERPO);
     expect(r.status).toBe(403);
-    expect(r.body).toEqual(NIVEL);
-    expect(personas.alcancesDePersona).not.toHaveBeenCalled();
+    expect(r.body).toEqual(SIN_RELACION);
     expect(personas.actualizar).not.toHaveBeenCalled();
   });
 
-  test('asesor con cuerpo inválido → 403 de nivel, no 422', async () => {
-    const r = await request(await app(ASESOR)).put(url(1)).send({});
+  test('asesor con relación y cuerpo inválido → 422', async () => {
+    const r = await request(await app(ASESOR)).put(url(1)).send({ persona_genero: 'X' });
+    expect(r.status).toBe(422);
+    expect(personas.actualizar).not.toHaveBeenCalled();
+  });
+
+  test('asesor sin relación y cuerpo inválido → 403 antes de validar', async () => {
+    const r = await request(await app(ASESOR)).put(url(2)).send({});
     expect(r.status).toBe(403);
-    expect(r.body).toEqual(NIVEL);
+    expect(r.body).toEqual(SIN_RELACION);
   });
 
   test('supervisor con un prospecto de la persona en su grupo → 200', async () => {
     const r = await request(await app(SUPERVISOR)).put(url(1)).send(CUERPO);
     expect(r.status).toBe(200);
-    expect(personas.actualizar).toHaveBeenCalledWith(1, CUERPO);
+    expect(personas.actualizar).toHaveBeenCalledWith(1, CUERPO, 20);
   });
 
   test('supervisor con prospectos de la persona solo en otro grupo → 403', async () => {
@@ -224,18 +234,12 @@ describe('PUT /:id: supervisión con relación', () => {
     expect(r.status).toBe(500);
   });
 
-  test('sin relación → 403 antes de validar el cuerpo', async () => {
-    const r = await request(await app(SUPERVISOR)).put(url(2)).send({});
-    expect(r.status).toBe(403);
-    expect(r.body).toEqual(SIN_RELACION);
-  });
-
   test('con teléfono duplicado → 409 con la persona y sus prospectos', async () => {
     const e = Object.assign(new Error('DUPLICATE_PHONE'), {
       code: 'DUPLICATE_PHONE', persona: { persona_id: 5 }, prospectos_activos: [{ prosp_id: 500 }]
     });
     personas.actualizar.mockRejectedValue(e);
-    const r = await request(await app(SUPERVISOR)).put(url(1)).send({ persona_telefono_principal: '3001234567' });
+    const r = await request(await app(ASESOR)).put(url(1)).send({ persona_telefono_principal: '3001234567' });
     expect(r.status).toBe(409);
     expect(r.body).toEqual({
       success: false, error: 'DUPLICATE_PHONE', message: 'Teléfono ya existe',
@@ -247,6 +251,25 @@ describe('PUT /:id: supervisión con relación', () => {
     personas.actualizar.mockRejectedValue(Object.assign(new Error('Persona no encontrada'), { code: 'NOT_FOUND' }));
     const r = await request(await app(GERENTE)).put(url(1)).send(CUERPO);
     expect(r.status).toBe(404);
+  });
+
+  test('fecha de nacimiento futura → 422', async () => {
+    const r = await request(await app(ASESOR)).put(url(1)).send({ persona_fecha_nacimiento: '2999-01-01' });
+    expect(r.status).toBe(422);
+    expect(personas.actualizar).not.toHaveBeenCalled();
+  });
+
+  test('nacimiento y género válidos llegan al servicio', async () => {
+    const r = await request(await app(ASESOR)).put(url(1)).send({ persona_fecha_nacimiento: '1958-03-14', persona_genero: 'F' });
+    expect(r.status).toBe(200);
+    expect(personas.actualizar).toHaveBeenCalledWith(1, { persona_fecha_nacimiento: '1958-03-14', persona_genero: 'F' }, 10);
+  });
+
+  test('nacimiento, género y ciudad vacíos son válidos', async () => {
+    const cuerpo = { persona_fecha_nacimiento: '', persona_genero: '', persona_ciudad: '' };
+    const r = await request(await app(ASESOR)).put(url(1)).send(cuerpo);
+    expect(r.status).toBe(200);
+    expect(personas.actualizar).toHaveBeenCalledWith(1, cuerpo, 10);
   });
 });
 

@@ -3,15 +3,17 @@
  * simulados con jest.mock: nunca toca la base.
  */
 jest.mock('../src/sv/models', () => ({
+  sequelize:   { transaction: jest.fn() },
   SvPersona:   { findByPk: jest.fn(), findOne: jest.fn(), create: jest.fn() },
   SvProspecto: { findAll: jest.fn() },
   SvGestion:   { findAll: jest.fn() },
+  SvCambioDato: { bulkCreate: jest.fn() },
   SvArea: {}, SvGrupo: {}, SvEstado: {}, SvUsuario: {},
   SvResultado: {}, SvEmpresa: {}
 }));
 
 const { Op } = require('sequelize');
-const { SvProspecto } = require('../src/sv/models');
+const { sequelize, SvPersona, SvProspecto, SvCambioDato } = require('../src/sv/models');
 const personas = require('../src/sv/services/personas.service');
 
 beforeEach(() => {
@@ -63,5 +65,142 @@ describe('prospectosActivos: solo los campos que pinta el aviso cross-área', ()
     expect(porAlias.estado.attributes).toEqual([
       'estado_id', 'estado_codigo', 'estado_nombre', 'estado_color_hex', 'estado_es_final', 'estado_es_ganado'
     ]);
+  });
+});
+
+describe('actualizar', () => {
+  const t = { commit: jest.fn(), rollback: jest.fn() };
+
+  // Persona guardada: principal 3001112233, sin alterno.
+  function guardada(extra = {}) {
+    const p = {
+      persona_id: 1, persona_nombre: 'ANA RUIZ', persona_apellido: null,
+      persona_telefono_principal: '3001112233', persona_telefono_norm: '3001112233', persona_telefono_alterno: null,
+      persona_email: null, persona_documento_tipo: null, persona_documento_num: null,
+      persona_direccion: null, persona_barrio: null, persona_ciudad: 'Cucuta',
+      persona_fecha_nacimiento: null, persona_genero: null, ...extra
+    };
+    p.update = jest.fn(async (d) => Object.assign(p, d));
+    return p;
+  }
+
+  let p;
+  beforeEach(() => {
+    jest.resetAllMocks();
+    sequelize.transaction.mockResolvedValue(t);
+    p = guardada();
+    SvPersona.findByPk.mockResolvedValue(p);
+    SvPersona.findOne.mockResolvedValue(null);
+    SvProspecto.findAll.mockResolvedValue([]);
+  });
+
+  const datosGuardados = () => p.update.mock.calls[0][0];
+
+  test('lee la persona con bloqueo dentro de la transacción y devuelve la persona', async () => {
+    const r = await personas.actualizar(1, { persona_barrio: 'Centro' }, 10);
+    expect(SvPersona.findByPk).toHaveBeenCalledWith(1, { transaction: t, lock: true });
+    expect(p.update).toHaveBeenCalledWith({ persona_barrio: 'Centro' }, { transaction: t });
+    expect(t.commit).toHaveBeenCalledTimes(1);
+    expect(r).toBe(p);
+  });
+
+  test('solo guarda los campos de la persona', async () => {
+    await personas.actualizar(1, { persona_barrio: 'Centro', persona_id: 99, persona_telefono_norm: 'x' }, 10);
+    expect(datosGuardados()).toEqual({ persona_barrio: 'Centro' });
+  });
+
+  test('cambia el principal: el anterior pasa al alterno vacío', async () => {
+    await personas.actualizar(1, { persona_telefono_principal: '3004445566' }, 10);
+    expect(datosGuardados()).toEqual({
+      persona_telefono_principal: '3004445566',
+      persona_telefono_norm: '3004445566',
+      persona_telefono_alterno: '3001112233'
+    });
+  });
+
+  test('intercambio: el nuevo principal era el alterno, que recibe el anterior', async () => {
+    p = guardada({ persona_telefono_alterno: '3004445566' });
+    SvPersona.findByPk.mockResolvedValue(p);
+    await personas.actualizar(1, { persona_telefono_principal: '300 444 5566' }, 10);
+    expect(datosGuardados()).toEqual({
+      persona_telefono_principal: '300 444 5566',
+      persona_telefono_norm: '3004445566',
+      persona_telefono_alterno: '3001112233'
+    });
+  });
+
+  test('un alterno con otro número no se toca', async () => {
+    p = guardada({ persona_telefono_alterno: '3107778899' });
+    SvPersona.findByPk.mockResolvedValue(p);
+    await personas.actualizar(1, { persona_telefono_principal: '3004445566' }, 10);
+    expect(datosGuardados()).not.toHaveProperty('persona_telefono_alterno');
+  });
+
+  test('el alterno que llega vacío en el cuerpo recibe el anterior', async () => {
+    p = guardada({ persona_telefono_alterno: '3107778899' });
+    SvPersona.findByPk.mockResolvedValue(p);
+    await personas.actualizar(1, { persona_telefono_principal: '3004445566', persona_telefono_alterno: '' }, 10);
+    expect(datosGuardados().persona_telefono_alterno).toBe('3001112233');
+  });
+
+  test('un cambio solo de formato no mueve el alterno ni busca duplicados', async () => {
+    await personas.actualizar(1, { persona_telefono_principal: '300 111 2233' }, 10);
+    expect(datosGuardados()).toEqual({ persona_telefono_principal: '300 111 2233' });
+    expect(SvPersona.findOne).not.toHaveBeenCalled();
+  });
+
+  test('número de otra persona → DUPLICATE_PHONE, sin guardar y revertido', async () => {
+    SvPersona.findOne.mockResolvedValue({ persona_id: 2, persona_nombre: 'JORGE' });
+    SvProspecto.findAll.mockResolvedValue([{ prosp_id: 7 }]);
+    const e = await personas.actualizar(1, { persona_telefono_principal: '3004445566' }, 10).catch((x) => x);
+    expect(e.code).toBe('DUPLICATE_PHONE');
+    expect(e.persona).toEqual({ persona_id: 2, persona_nombre: 'JORGE' });
+    expect(e.prospectos_activos).toEqual([{ prosp_id: 7 }]);
+    expect(SvPersona.findOne.mock.calls[0][0]).toEqual({ where: { persona_telefono_norm: '3004445566' }, transaction: t });
+    expect(p.update).not.toHaveBeenCalled();
+    expect(t.rollback).toHaveBeenCalledTimes(1);
+    expect(t.commit).not.toHaveBeenCalled();
+  });
+
+  test('teléfono inválido → VALIDATION_ERROR', async () => {
+    const e = await personas.actualizar(1, { persona_telefono_principal: '12-34' }, 10).catch((x) => x);
+    expect(e.code).toBe('VALIDATION_ERROR');
+    expect(t.rollback).toHaveBeenCalledTimes(1);
+  });
+
+  test('nacimiento y género vacíos se guardan como null', async () => {
+    p = guardada({ persona_fecha_nacimiento: '1958-03-14', persona_genero: 'F' });
+    SvPersona.findByPk.mockResolvedValue(p);
+    await personas.actualizar(1, { persona_fecha_nacimiento: '', persona_genero: '' }, 10);
+    expect(datosGuardados()).toEqual({ persona_fecha_nacimiento: null, persona_genero: null });
+  });
+
+  test('registra una fila por campo cambiado, con el usuario, en la transacción', async () => {
+    await personas.actualizar(1, { persona_nombre: 'ANA MARIA RUIZ', persona_telefono_principal: '3004445566' }, 10);
+    expect(SvCambioDato.bulkCreate).toHaveBeenCalledWith([
+      { cd_entidad: 'persona', cd_entidad_id: 1, cd_campo: 'persona_nombre', cd_antes: 'ANA RUIZ', cd_despues: 'ANA MARIA RUIZ', cd_usr_id: 10 },
+      { cd_entidad: 'persona', cd_entidad_id: 1, cd_campo: 'persona_telefono_principal', cd_antes: '3001112233', cd_despues: '3004445566', cd_usr_id: 10 },
+      { cd_entidad: 'persona', cd_entidad_id: 1, cd_campo: 'persona_telefono_alterno', cd_antes: null, cd_despues: '3001112233', cd_usr_id: 10 }
+    ], { transaction: t });
+  });
+
+  test('sin cambios reales no escribe registro y confirma', async () => {
+    await personas.actualizar(1, { persona_nombre: 'ANA RUIZ', persona_barrio: '' }, 10);
+    expect(SvCambioDato.bulkCreate).not.toHaveBeenCalled();
+    expect(t.commit).toHaveBeenCalledTimes(1);
+  });
+
+  test('si falla el registro, el cambio se revierte', async () => {
+    SvCambioDato.bulkCreate.mockRejectedValue(new Error('db caída'));
+    await expect(personas.actualizar(1, { persona_nombre: 'OTRA' }, 10)).rejects.toThrow('db caída');
+    expect(t.rollback).toHaveBeenCalledTimes(1);
+    expect(t.commit).not.toHaveBeenCalled();
+  });
+
+  test('persona inexistente → NOT_FOUND y revertido', async () => {
+    SvPersona.findByPk.mockResolvedValue(null);
+    const e = await personas.actualizar(999, { persona_nombre: 'X' }, 10).catch((x) => x);
+    expect(e.code).toBe('NOT_FOUND');
+    expect(t.rollback).toHaveBeenCalledTimes(1);
   });
 });
