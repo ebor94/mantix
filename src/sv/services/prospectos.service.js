@@ -13,7 +13,8 @@ const { registrarCambios, textoProductos } = require('./cambiosDatos.service');
 
 // Datos del prospecto que quedan en el registro de cambios. La próxima gestión no:
 // ya deja rastro en las gestiones y cambia con cada agendamiento.
-const CAMPOS_REGISTRADOS = ['prosp_prioridad', 'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id'];
+const CAMPOS_REGISTRADOS = ['prosp_prioridad', 'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id',
+                            'prosp_orden_servicio'];
 
 // Punto y fuente se registran con su nombre, no con el id.
 const CON_NOMBRE = [
@@ -303,7 +304,8 @@ async function crear(payload, asesorId) {
       prosp_prioridad:  payload.prosp_prioridad || 3,
       prosp_zona_pap:   payload.prosp_zona_pap || null,
       prosp_subproceso: payload.prosp_subproceso || null,
-      prosp_nota_inicial: payload.prosp_nota_inicial || null
+      prosp_nota_inicial: payload.prosp_nota_inicial || null,
+      prosp_orden_servicio: payload.prosp_orden_servicio || null
     };
     const p = await SvProspecto.create(data, { transaction: t });
 
@@ -328,9 +330,12 @@ async function crear(payload, asesorId) {
 async function actualizar(id, payload, usrId) {
   // Solo campos editables vía PUT (no usar para cambiar estado — eso va por gestiones)
   const editables = ['prosp_prox_gestion_fecha', 'prosp_prox_gestion_hora', 'prosp_prioridad',
-                     'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id'];
+                     'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id',
+                     'prosp_orden_servicio'];
   const data = {};
   for (const k of editables) if (payload[k] !== undefined) data[k] = payload[k];
+  // Borrar el número de orden lo deja en null, no en texto vacío.
+  if (data.prosp_orden_servicio === '') data.prosp_orden_servicio = null;
 
   const t = await sequelize.transaction();
   try {

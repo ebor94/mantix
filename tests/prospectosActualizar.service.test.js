@@ -81,6 +81,25 @@ describe('actualizar', () => {
     expect(t.commit).toHaveBeenCalledTimes(1);
   });
 
+  test('el número de orden se guarda y queda en el registro de cambios', async () => {
+    await prospectos.actualizar(900, { prosp_orden_servicio: '42662' }, 10);
+    expect(p.update).toHaveBeenCalledWith({ prosp_orden_servicio: '42662' }, { transaction: t });
+    expect(filas()).toEqual([['prosp_orden_servicio', null, '42662']]);
+  });
+
+  test('borrar el número de orden lo deja en null', async () => {
+    p.prosp_orden_servicio = '42662';
+    await prospectos.actualizar(900, { prosp_orden_servicio: '' }, 10);
+    expect(p.update).toHaveBeenCalledWith({ prosp_orden_servicio: null }, { transaction: t });
+    expect(filas()).toEqual([['prosp_orden_servicio', '42662', null]]);
+  });
+
+  test('el mismo número de orden no deja registro', async () => {
+    p.prosp_orden_servicio = '42662';
+    await prospectos.actualizar(900, { prosp_orden_servicio: '42662' }, 10);
+    expect(M.SvCambioDato.bulkCreate).not.toHaveBeenCalled();
+  });
+
   test('si falla el registro, el cambio se revierte', async () => {
     M.SvCambioDato.bulkCreate.mockRejectedValue(new Error('db caída'));
     await expect(prospectos.actualizar(900, { prosp_prioridad: 1 }, 10)).rejects.toThrow('db caída');

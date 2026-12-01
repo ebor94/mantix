@@ -23,7 +23,8 @@ module.exports = (sequelize, DataTypes) => {
     prosp_subproceso:          { type: DataTypes.STRING(20) },   // SVC: 'nuevo' | 'recuperacion'
     prosp_nota_inicial:        { type: DataTypes.TEXT },
     prosp_activo:              { type: DataTypes.TINYINT, defaultValue: 1 },
-    prosp_sap_contrato_id:     { type: DataTypes.STRING(50) }
+    prosp_sap_contrato_id:     { type: DataTypes.STRING(50) },
+    prosp_orden_servicio:      { type: DataTypes.STRING(20) }   // orden de servicio del ERP Karingsoft (migración 032)
   }, {
     tableName: 'sv_crm_prospectos',
     freezeTableName: true,

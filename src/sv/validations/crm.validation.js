@@ -9,6 +9,10 @@ const { hoyBogotaISO } = require('../utils/fechas');
 // Fecha de nacimiento: día sin hora y no posterior a hoy en Colombia.
 const diaNacimiento = diaISO.custom((dia, helpers) => (dia > hoyBogotaISO() ? helpers.error('any.invalid') : dia));
 const ventas = require('./ventas.validation');
+const { MAX_ORDEN_SERVICIO, SIN_ESPACIOS } = require('../utils/ordenServicio');
+
+// Número de la orden de servicio del ERP (spec 2026-12-01): opcional, sin espacios por dentro.
+const ordenServicio = Joi.string().trim().max(MAX_ORDEN_SERVICIO).pattern(SIN_ESPACIOS).allow('', null);
 
 // Firma del cliente en la gestión presencial (bloque 4): PNG como data URL. Se
 // revisa que de verdad sea un PNG por sus primeros ocho bytes, no solo por el prefijo.
@@ -106,6 +110,7 @@ const prospectos = {
     prosp_zona_pap:   Joi.string().max(100).allow('', null),
     prosp_subproceso: Joi.string().valid('nuevo', 'recuperacion').allow(null),
     prosp_nota_inicial: Joi.string().allow('', null),
+    prosp_orden_servicio: ordenServicio,
     productos: Joi.array().items(Joi.object({
       prod_id: Joi.number().integer().required(),
       es_principal: Joi.boolean().default(false),
@@ -119,7 +124,8 @@ const prospectos = {
     prosp_zona_pap:           Joi.string().max(100).allow('', null),
     prosp_nota_inicial:       Joi.string().allow('', null),
     prosp_punto_id:           Joi.number().integer().allow(null),
-    prosp_fuente_id:          Joi.number().integer().allow(null)
+    prosp_fuente_id:          Joi.number().integer().allow(null),
+    prosp_orden_servicio:     ordenServicio
   }).min(1),
   // prod_id es opcional: los que llegan sin él se ignoran, no se rechazan.
   productos: Joi.object({

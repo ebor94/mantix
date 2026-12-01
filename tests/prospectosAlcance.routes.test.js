@@ -83,6 +83,18 @@ describe('PUT /prospectos/:id', () => {
     const r = await put(ASESOR, 100);
     expect(r.status).toBe(500);
   });
+
+  test('el número de orden llega limpio al servicio', async () => {
+    const r = await put(ASESOR, 100, { prosp_orden_servicio: ' 42662 ' });
+    expect(r.status).toBe(200);
+    expect(prospectos.actualizar).toHaveBeenCalledWith(100, { prosp_orden_servicio: '42662' }, 10);
+  });
+
+  test('un número de orden con espacios por dentro → 422 sin escribir', async () => {
+    const r = await put(ASESOR, 100, { prosp_orden_servicio: '42 662' });
+    expect(r.status).toBe(422);
+    expect(prospectos.actualizar).not.toHaveBeenCalled();
+  });
 });
 
 describe('PUT /prospectos/:id/productos', () => {
