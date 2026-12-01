@@ -302,6 +302,20 @@ function crearResolutorDetalle({ h360, conductores, motivos }) {
   return { resolver };
 }
 
+/**
+ * Varios Seres Queridos en un vehículo se guardan como una fila por cada uno: cada fila lleva su asistencia y
+ * un snapshot con solo ella. Sin lista devuelve las columnas tal cual.
+ */
+function porSerQuerido(columnas) {
+  const lista = columnas.referencia_snapshot && columnas.referencia_snapshot.asistencias;
+  if (!Array.isArray(lista) || lista.length < 2) return [columnas];
+  return lista.map(({ id, ...foto }) => ({ ...columnas, asistencia_id: id, referencia_snapshot: { tipo: 'ASISTENCIA', ...foto } }));
+}
+
+/** Lo que comparten las filas de un mismo vehículo con varios Seres Queridos: al corregir una, cambia en todas. */
+const CAMPOS_DEL_GRUPO = [...CAMPOS_CONDUCTOR, 'opcion', 'kilometraje', 'observaciones'];
+
 module.exports = {
+  porSerQuerido, CAMPOS_DEL_GRUPO,
   leerEntradaRegistro, leerCambiosCorreccion, crearResolutorDetalle, CAMPOS_REFERENCIA, CAMPOS_CONDUCTOR, TIPOS, SENTIDOS,
 };

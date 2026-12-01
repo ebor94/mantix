@@ -1,5 +1,5 @@
 // src/porteria/__tests__/detalleEvento.test.js
-const { leerEntradaRegistro, leerCambiosCorreccion, crearResolutorDetalle } = require('../services/detalleEvento');
+const { leerEntradaRegistro, leerCambiosCorreccion, crearResolutorDetalle, porSerQuerido } = require('../services/detalleEvento');
 
 const errorDe = async (fn) => { try { await fn(); return undefined; } catch (e) { return e; } };
 const errorSync = (fn) => { try { fn(); return undefined; } catch (e) { return e; } };
@@ -354,4 +354,18 @@ describe('resolver', () => {
     expect(h360.obtenerAsistenciaVigente).not.toHaveBeenCalled();
     expect(conductores.buscar).not.toHaveBeenCalled();
   });
+});
+
+test('porSerQuerido: una fila por Ser Querido, cada una con su asistencia y un snapshot sin la lista', () => {
+  const columnas = {
+    motivo_id: 1, asistencia_id: 1, kilometraje: 5,
+    referencia_snapshot: { tipo: 'ASISTENCIA', codigo: 'A', asistencias: [{ id: 1, codigo: 'A', nombre_ser_querido: 'Ana', contrato: 'C1' }, { id: 2, codigo: 'B', nombre_ser_querido: 'Luis', contrato: 'C2' }] },
+  };
+  expect(porSerQuerido(columnas)).toEqual([
+    { motivo_id: 1, asistencia_id: 1, kilometraje: 5, referencia_snapshot: { tipo: 'ASISTENCIA', codigo: 'A', nombre_ser_querido: 'Ana', contrato: 'C1' } },
+    { motivo_id: 1, asistencia_id: 2, kilometraje: 5, referencia_snapshot: { tipo: 'ASISTENCIA', codigo: 'B', nombre_ser_querido: 'Luis', contrato: 'C2' } },
+  ]);
+  const suelta = { asistencia_id: 1, referencia_snapshot: { tipo: 'ASISTENCIA', codigo: 'A' } };
+  expect(porSerQuerido(suelta)).toEqual([suelta]);
+  expect(porSerQuerido({ referencia_snapshot: null })).toEqual([{ referencia_snapshot: null }]);
 });

@@ -28,7 +28,7 @@ beforeAll(async () => {
   for (const t of ['asistencias', 'vehiculos', 'sedes']) await conn.query(`DELETE FROM ${t} WHERE id BETWEEN 2600 AND 2699`);
   await conn.query("INSERT INTO sedes (id, codigo, nombre, ciudad, activo) VALUES (2601, 'E6', 'E6', 'Cúcuta', 1)");
   await conn.query("INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo) VALUES (2601, 'E6P001', 'F', 'F', 'CARROZA', 1), (2602, 'E6P002', 'F', 'F', 'CARROZA', 1), (2603, 'E6P003', 'F', 'F', 'CARROZA', 1), (2604, 'E6P004', 'F', 'F', 'CARROZA', 1), (2605, 'E6P005', 'F', 'F', 'CARROZA', 1)");
-  await conn.query("INSERT INTO asistencias (id, codigo, nombre_ser_querido, contrato, estado) VALUES (2601, 'H360-E6-2601', 'Luis', 'C-6', 'NUEVO'), (2602, 'H360-E6-2602', 'Marta', 'C-7', 'SALA'), (2603, 'H360-E6-2603', 'Rosa', 'C-8', 'ASISTENCIA')");
+  await conn.query("INSERT INTO asistencias (id, codigo, nombre_ser_querido, contrato, estado) VALUES (2601, 'H360-E6-2601', 'Luis', 'C-6', 'NUEVO'), (2602, 'H360-E6-2602', 'Marta', 'C-7', 'SALA'), (2603, 'H360-E6-2603', 'Rosa', 'C-8', 'ASISTENCIA'), (2604, 'H360-E6-2604', 'Pedro', 'C-9', 'NUEVO')");
   await conn.query("INSERT INTO sedes (id, codigo, nombre, ciudad, activo) VALUES (2602, 'E6N', 'Sede E6 Norte', 'Cúcuta', 1)");
   await conn.query("DELETE FROM por_motivos WHERE codigo = 'E6_MASCOTAS'");
   await conn.query(
@@ -74,26 +74,99 @@ describe('traslado de seres queridos', () => {
   });
 });
 
-describe('varias asistencias y varios conductores', () => {
-  test('registra, conserva al corregir otro dato y una sola asistencia reemplaza la lista', async () => {
-    const r = await eventos.registrar(salidaPropia('E6P003', {
-      motivo_id: m.SERES_QUERIDOS, asistencia_ids: [2601, 2603],
-      conductores_adicionales: [{ conductor_otro: true, conductor_nombre: 'Ana Ruiz', conductor_documento: '9' }],
-    }), guarda1);
-    expect(r).toMatchObject({
-      asistencia_id: 2601,
-      referencia: { tipo: 'ASISTENCIA', codigo: 'H360-E6-2601', asistencias: [{ id: 2601 }, { id: 2603, codigo: 'H360-E6-2603', nombre_ser_querido: 'Rosa' }] },
-      conductores_adicionales: [{ conductor_usuario: null, conductor_nombre: 'Ana Ruiz', conductor_documento: '9', conductor_otro: true }],
+describe('varios Seres Queridos: una fila por cada uno', () => {
+  const filasDe = async (placa) => (await conn.query(
+    'SELECT id, asistencia_id, grupo_id, referencia_snapshot, kilometraje, observaciones, conductores_adicionales, clave_cliente, anulado, evento_par_id FROM por_eventos WHERE placa = ? ORDER BY id', [placa],
+  ))[0];
+  const grupo = (extra = {}) => salidaPropia('E6P003', {
+    motivo_id: m.SERES_QUERIDOS, asistencia_ids: [2601, 2603],
+    conductores_adicionales: [{ conductor_otro: true, conductor_nombre: 'Ana Ruiz', conductor_documento: '9' }], ...extra,
+  });
+  beforeEach(async () => {
+    await conn.query("DELETE FROM por_eventos WHERE placa = 'E6P003'");
+    await conn.query("DELETE FROM por_estado_vehiculo WHERE placa = 'E6P003'");
+  });
+
+  test('registra una fila por Ser Querido, enlazadas por grupo_id, y el estado queda en la última', async () => {
+    const r = await eventos.registrar(grupo({ clave_cliente: 'e6-grupo-1' }), guarda1);
+    const filas = await filasDe('E6P003');
+    expect(filas.map((f) => [f.asistencia_id, f.grupo_id, f.clave_cliente])).toEqual([
+      [2601, filas[0].id, 'e6-grupo-1'], [2603, filas[0].id, null],
+    ]);
+    expect(filas.map((f) => f.referencia_snapshot)).toEqual([
+      { tipo: 'ASISTENCIA', codigo: 'H360-E6-2601', nombre_ser_querido: 'Luis', contrato: 'C-6' },
+      { tipo: 'ASISTENCIA', codigo: 'H360-E6-2603', nombre_ser_querido: 'Rosa', contrato: 'C-8' },
+    ]);
+    expect(filas[1].conductores_adicionales).toEqual([{ conductor_usuario: null, conductor_nombre: 'Ana Ruiz', conductor_documento: '9', conductor_otro: true }]);
+    expect(r).toMatchObject({ id: filas[0].id, asistencia_id: 2601, grupo_id: filas[0].id });
+    expect(r.grupo).toEqual([
+      { id: filas[0].id, asistencia_id: 2601, codigo: 'H360-E6-2601', nombre_ser_querido: 'Luis', anulado: false },
+      { id: filas[1].id, asistencia_id: 2603, codigo: 'H360-E6-2603', nombre_ser_querido: 'Rosa', anulado: false },
+    ]);
+    expect(await estadoDe('E6P003')).toMatchObject({ dentro: 0, ultimo_evento_id: filas[1].id, salida_abierta_id: filas[1].id });
+    expect(await auditoriaDe(filas[1].id, 'CREAR')).toBeTruthy();
+    const [[{ n }]] = await conn.query("SELECT COUNT(*) AS n FROM por_eventos WHERE sentido = 'SALIDA' AND asistencia_id = 2603 AND placa = 'E6P003'");
+    expect(n).toBe(1);
+    // Un reintento con la misma clave devuelve el registro sin duplicar el grupo.
+    expect((await eventos.registrar(grupo({ clave_cliente: 'e6-grupo-1' }), guarda1)).grupo).toHaveLength(2);
+    expect(await filasDe('E6P003')).toHaveLength(2);
+    // El detalle de cualquier fila trae el grupo completo.
+    expect((await eventos.obtener(filas[0].id)).grupo).toHaveLength(2);
+  });
+
+  test('un solo Ser Querido no forma grupo', async () => {
+    const r = await eventos.registrar(grupo({ asistencia_ids: [2601] }), guarda1);
+    expect(r).toMatchObject({ asistencia_id: 2601, grupo_id: null, grupo: null });
+  });
+
+  test('corregir: lo compartido pasa a todo el grupo y el Ser Querido solo a su fila', async () => {
+    const r = await eventos.registrar(grupo(), guarda1);
+    const [a, b] = await filasDe('E6P003');
+    await eventos.corregir(b.id, { kilometraje: 30, observaciones: 'llantas' }, guarda1);
+    expect((await filasDe('E6P003')).map((f) => [f.kilometraje, f.observaciones])).toEqual([[30, 'llantas'], [30, 'llantas']]);
+    expect(await auditoriaDe(a.id, 'CORREGIR')).toBeTruthy();
+    await eventos.corregir(a.id, { conductor_usuario: 'jperez', conductor_nombre: 'Juan Pérez', conductor_otro: false, conductores_adicionales: [] }, guarda1);
+    expect((await filasDe('E6P003')).map((f) => f.conductores_adicionales)).toEqual([null, null]);
+    const cambiada = await eventos.corregir(b.id, { motivo_id: m.SERES_QUERIDOS, asistencia_id: 2604 }, guarda1);
+    expect(cambiada).toMatchObject({ asistencia_id: 2604, referencia: { codigo: 'H360-E6-2604' }, kilometraje: 30 });
+    expect((await filasDe('E6P003')).map((f) => f.asistencia_id)).toEqual([2601, 2604]);
+    expect((await eventos.obtener(r.id)).grupo.map((g) => g.asistencia_id)).toEqual([2601, 2604]);
+    expect(await errorDe(eventos.corregir(a.id, { motivo_id: m.LAVADO }, guarda1))).toMatchObject({
+      statusCode: 422, message: 'El motivo no se cambia en un registro con varios Seres Queridos; anúlalo y regístralo de nuevo',
     });
-    const km = await eventos.corregir(r.id, { kilometraje: 30 }, guarda1);
-    expect(km.referencia.asistencias).toHaveLength(2);
-    expect(km.conductores_adicionales).toHaveLength(1);
-    const una = await eventos.corregir(r.id, { motivo_id: m.SERES_QUERIDOS, asistencia_id: 2603 }, guarda1);
-    expect(una).toMatchObject({ asistencia_id: 2603, referencia: { codigo: 'H360-E6-2603' } });
-    expect(una.referencia).not.toHaveProperty('asistencias');
-    const sinOtros = await eventos.corregir(r.id, { conductor_usuario: 'jperez', conductor_nombre: 'Juan Pérez', conductor_otro: false, conductores_adicionales: [] }, guarda1);
-    expect(sinOtros.conductores_adicionales).toEqual([]);
-    await eventos.anular(r.id, { motivo: 'prueba' }, guarda1);
+    expect(await errorDe(eventos.corregir(a.id, { motivo_id: m.SERES_QUERIDOS, asistencia_ids: [2601, 2603] }, guarda1))).toMatchObject({
+      statusCode: 422, message: 'Al corregir se elige un solo Ser Querido; para agregar otro, regístralo de nuevo',
+    });
+  });
+
+  test('corregir un registro suelto con varios Seres Queridos: 422', async () => {
+    const r = await eventos.registrar(grupo({ asistencia_ids: [2601] }), guarda1);
+    expect(await errorDe(eventos.corregir(r.id, { motivo_id: m.SERES_QUERIDOS, asistencia_ids: [2601, 2603] }, guarda1))).toMatchObject({
+      statusCode: 422, message: 'Al corregir se elige un solo Ser Querido; para agregar otro, regístralo de nuevo',
+    });
+  });
+
+  test('anular una fila quita solo ese Ser Querido; el ingreso queda pareado con otra fila del grupo', async () => {
+    await eventos.registrar(grupo(), guarda1);
+    const [a, b] = await filasDe('E6P003');
+    const ingreso = await eventos.registrar({ ...salidaPropia('E6P003'), sentido: 'INGRESO' }, guarda1);
+    expect(ingreso.evento_par_id).toBe(b.id);
+    await eventos.anular(b.id, { motivo: 'no venía' }, guarda1);
+    const filas = await filasDe('E6P003');
+    expect(filas.map((f) => f.anulado)).toEqual([0, 1, 0]);
+    expect(filas[2].evento_par_id).toBe(a.id);
+    expect((await eventos.obtener(a.id)).grupo.map((g) => g.anulado)).toEqual([false, true]);
+    expect(await estadoDe('E6P003')).toMatchObject({ dentro: 1, ultimo_evento_id: ingreso.id });
+  });
+
+  test('anular todo el grupo', async () => {
+    await eventos.registrar(grupo(), guarda1);
+    const [a, b] = await filasDe('E6P003');
+    const r = await eventos.anular(a.id, { motivo: 'mal registrado', todo_el_grupo: true }, guarda1);
+    expect(r.anulado).toBe(true);
+    expect((await filasDe('E6P003')).map((f) => f.anulado)).toEqual([1, 1]);
+    expect(await auditoriaDe(b.id, 'ANULAR')).toBeTruthy();
+    expect(await estadoDe('E6P003')).toBeUndefined();
   });
 });
 

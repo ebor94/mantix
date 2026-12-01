@@ -1,5 +1,7 @@
 const { abrirConexion } = require('../testing/bd');
-const { aplicarMigraciones } = require('../scripts/migrador');
+const fs = require('fs');
+const path = require('path');
+const { aplicarMigraciones, DIR_MIGRACIONES } = require('../scripts/migrador');
 
 let conn;
 beforeAll(async () => { conn = await abrirConexion(); });
@@ -10,6 +12,7 @@ test('las migraciones quedan registradas y un segundo intento no aplica nada', a
   expect(filas.map((f) => f.nombre)).toEqual([
     '001_esquema.sql', '002_seed_motivos.sql', '003_vista_movimientos.sql', '004_estado_provisional.sql', '005_siembra_y_otra_sede.sql', '006_sede_sembrada.sql', '007_admin_e_idempotencia.sql',
     '008_traslado_seres_queridos.sql', '009_opciones_motivo.sql', '010_varios_conductores_asistencias.sql',
+    '011_fila_por_ser_querido.sql',
   ]);
   expect(await aplicarMigraciones(conn)).toEqual([]);
 });
@@ -63,6 +66,34 @@ test('010: la vista junta los códigos de varias asistencias y los conductores a
     { placa: 'VAR902', referencia_codigo: 'H360-1, H360-2', conductores_adicionales: 'Luis Gómez, Ana Ruiz' },
     { placa: 'VAR903', referencia_codigo: 'H360-9', conductores_adicionales: null },
   ]);
+});
+
+test('011: un registro guardado con varias asistencias se parte en una fila por Ser Querido', async () => {
+  const [[motivo]] = await conn.query("SELECT id FROM por_motivos WHERE codigo = 'SERES_QUERIDOS'");
+  await conn.query("DELETE FROM por_eventos WHERE placa = 'VAR911'");
+  const snapshot = {
+    tipo: 'ASISTENCIA', codigo: 'H360-1', nombre_ser_querido: 'Ana', contrato: 'C-1',
+    asistencias: [{ id: 91, codigo: 'H360-1', nombre_ser_querido: 'Ana', contrato: 'C-1' }, { id: 92, codigo: 'H360-2', nombre_ser_querido: 'Luis', contrato: null }],
+  };
+  const [r] = await conn.query(
+    `INSERT INTO por_eventos (sede_id, sentido, tipo_vehiculo, placa, conductor_nombre, motivo_id, asistencia_id, referencia_snapshot,
+                              kilometraje, observaciones, registrado_at, registrado_por, clave_cliente)
+     VALUES (911, 'INGRESO', 'PROPIO', 'VAR911', 'Juan', ?, 91, ?, 12, 'obs', '2026-12-01 08:00:00', 'guarda1', 'var911')`,
+    [motivo.id, JSON.stringify(snapshot)]);
+  const sql = fs.readFileSync(path.join(DIR_MIGRACIONES, '011_fila_por_ser_querido.sql'), 'utf8');
+  const datos = sql.slice(sql.indexOf('-- datos'));
+  await conn.query(datos);
+  await conn.query(datos); // idempotente
+  const [filas] = await conn.query(
+    "SELECT id, asistencia_id, grupo_id, referencia_snapshot, kilometraje, observaciones, registrado_at, clave_cliente FROM por_eventos WHERE placa = 'VAR911' ORDER BY id");
+  expect(filas.map((f) => [f.asistencia_id, f.grupo_id, f.kilometraje, f.observaciones, f.clave_cliente])).toEqual([
+    [91, r.insertId, 12, 'obs', 'var911'], [92, r.insertId, 12, 'obs', null],
+  ]);
+  expect(filas.map((f) => f.referencia_snapshot)).toEqual([
+    { tipo: 'ASISTENCIA', codigo: 'H360-1', nombre_ser_querido: 'Ana', contrato: 'C-1' },
+    { tipo: 'ASISTENCIA', codigo: 'H360-2', nombre_ser_querido: 'Luis', contrato: null },
+  ]);
+  expect(String(filas[1].registrado_at)).toBe(String(filas[0].registrado_at));
 });
 
 test('el seed crea los 12 motivos con su configuración', async () => {

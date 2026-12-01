@@ -8,7 +8,7 @@ const ER_NO_REFERENCED_ROW = 1452;
 const COLUMNAS_EVENTO = `e.id, e.sede_id, e.sentido, e.tipo_vehiculo, e.placa, e.vehiculo_id, e.vehiculo_externo_id,
   e.conductor_usuario, e.conductor_nombre, e.conductor_documento, e.conductor_otro, e.empresa, e.conductores_adicionales,
   e.motivo_id, m.codigo AS motivo_codigo, m.nombre AS motivo_nombre,
-  e.asistencia_id, e.exequia_id, e.referencia_texto, e.referencia_snapshot, e.opcion, e.evento_par_id, e.kilometraje,
+  e.asistencia_id, e.exequia_id, e.referencia_texto, e.referencia_snapshot, e.opcion, e.evento_par_id, e.grupo_id, e.kilometraje,
   e.observaciones, e.inconsistente, e.inconsistencia_tipo, e.registrado_at, e.registrado_por,
   e.corregido_at, e.corregido_por, e.anulado, e.anulado_por, e.anulado_at, e.anulado_motivo`;
 const FROM_EVENTO = 'FROM por_eventos e JOIN por_motivos m ON m.id = e.motivo_id';
@@ -20,7 +20,7 @@ const EDITABLES = [
 ];
 const AL_REGISTRAR = [
   'sede_id', 'sentido', 'tipo_vehiculo', 'placa', 'vehiculo_id', 'vehiculo_externo_id', ...EDITABLES,
-  'evento_par_id', 'inconsistente', 'inconsistencia_tipo', 'registrado_por', 'clave_cliente',
+  'evento_par_id', 'grupo_id', 'inconsistente', 'inconsistencia_tipo', 'registrado_por', 'clave_cliente',
 ];
 
 const JSON_COLUMNAS = ['referencia_snapshot', 'conductores_adicionales'];
@@ -118,6 +118,23 @@ async function anular(conn, id, { usuario, motivo }) {
   await conn.query('UPDATE por_eventos SET evento_par_id = NULL WHERE evento_par_id = ?', [id]);
 }
 
+/** Las filas de un grupo (varios Seres Queridos en un vehículo), en orden de registro. */
+async function filasDelGrupo(ejecutor, grupoId, { bloquear = false } = {}) {
+  const [filas] = await ejecutor.query(
+    `SELECT ${COLUMNAS_EVENTO} ${FROM_EVENTO} WHERE e.grupo_id = ? ORDER BY e.id${bloquear ? ' FOR UPDATE OF e' : ''}`, [grupoId],
+  );
+  return filas.map(eventoPublico);
+}
+
+async function fijarGrupo(conn, ids) {
+  await conn.query('UPDATE por_eventos SET grupo_id = ? WHERE id IN (?)', [ids[0], ids]);
+}
+
+/** Los ingresos que cerraban el viaje de `deId` pasan a cerrarlo con `aId` (otra fila del mismo grupo). */
+async function repararPar(conn, deIds, aId) {
+  if (deIds.length) await conn.query('UPDATE por_eventos SET evento_par_id = ? WHERE id IN (?)', [aId, deIds]);
+}
+
 /** WHERE de la consulta de eventos (alias `e`). La comparten el listado y el reporte. */
 function condicionesListado(filtros = {}) {
   const condiciones = [];
@@ -146,5 +163,5 @@ async function listar(ejecutor, filtros = {}, { pagina = 1, porPagina = 50 } = {
 
 module.exports = {
   COLUMNAS_EVENTO, FROM_EVENTO, eventoPublico,
-  insertar, obtener, obtenerPorClave, pareadosCon, antiguedadSegundos, ultimoVigente, actualizar, anular, listar, condicionesListado,
+  insertar, obtener, obtenerPorClave, filasDelGrupo, fijarGrupo, repararPar, pareadosCon, antiguedadSegundos, ultimoVigente, actualizar, anular, listar, condicionesListado,
 };

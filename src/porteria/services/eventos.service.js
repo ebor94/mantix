@@ -9,16 +9,31 @@ const repoEstado = require('../repositorios/estado');
 const { registrarAuditoria } = require('../repositorios/auditoria');
 const { ROLES } = require('./auth.service');
 const {
-  leerEntradaRegistro, leerCambiosCorreccion, crearResolutorDetalle, CAMPOS_REFERENCIA, CAMPOS_CONDUCTOR,
+  leerEntradaRegistro, leerCambiosCorreccion, crearResolutorDetalle, CAMPOS_REFERENCIA, CAMPOS_CONDUCTOR, CAMPOS_DEL_GRUPO, porSerQuerido,
 } = require('./detalleEvento');
 
 const QUINCE_MINUTOS = 15 * 60;
 const noExiste = () => new PorteriaError(404, 'NO_ENCONTRADO', 'El registro no existe');
 
 const regla = (message) => new PorteriaError(422, 'VALIDACION', message);
+const VARIOS_AL_CORREGIR = 'Al corregir se elige un solo Ser Querido; para agregar otro, regístralo de nuevo';
 
 function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExternos }) {
   const resolutor = crearResolutorDetalle({ h360, conductores, motivos });
+
+  /** El evento con los Seres Queridos de su grupo (las otras filas del mismo vehículo); suelto: grupo null. */
+  async function conGrupo(ejecutor, evento) {
+    if (!evento) return evento;
+    if (!evento.grupo_id) return { ...evento, grupo: null };
+    const filas = await repoEventos.filasDelGrupo(ejecutor, evento.grupo_id);
+    return {
+      ...evento,
+      grupo: filas.map((f) => ({
+        id: f.id, asistencia_id: f.asistencia_id, codigo: f.referencia ? f.referencia.codigo ?? null : null,
+        nombre_ser_querido: f.referencia ? f.referencia.nombre_ser_querido ?? null : null, anulado: f.anulado,
+      })),
+    };
+  }
 
   async function resolverVehiculo(entrada) {
     const vehiculo = await h360.obtenerVehiculoPropioPorPlaca(entrada.placa);
@@ -48,7 +63,7 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
     const clave = entrada.clave_cliente;
     // Un reintento de un registro que ya entró devuelve ese evento sin volver a validar el sentido.
     const previo = clave && await repoEventos.obtenerPorClave(bd.obtener(), sesion.usuario, clave);
-    if (previo) return previo;
+    if (previo) return conGrupo(bd.obtener(), previo);
     try {
       return await registrarNuevo(entrada, sesion, ctx);
     } catch (err) {
@@ -58,7 +73,7 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
       const choque = err && (err.code === 'ER_DUP_ENTRY' || err.motivo === 'SENTIDO_INCOHERENTE');
       if (clave && choque) {
         const ganador = await repoEventos.obtenerPorClave(bd.obtener(), sesion.usuario, clave);
-        if (ganador) return ganador;
+        if (ganador) return conGrupo(bd.obtener(), ganador);
       }
       throw err;
     }
@@ -99,37 +114,45 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
       if (incoherente && !columnas.observaciones) throw regla('Escribe una observación para registrar igual');
 
       const vehiculoExternoId = await idEnCatalogo(conn, { tipo, externo, entrada, empresa: columnas.empresa, usuario: sesion.usuario, ctx });
-      const id = await repoEventos.insertar(conn, {
-        sede_id: sesion.sede_id,
-        sentido: entrada.sentido,
-        tipo_vehiculo: tipo,
-        placa: entrada.placa,
-        vehiculo_id: vehiculo ? vehiculo.id : null,
-        vehiculo_externo_id: vehiculoExternoId,
-        ...columnas,
-        // Solo los propios dejan salida abierta: su ingreso cierra el viaje, sin importar la sede.
-        evento_par_id: esIngreso && tipo === 'PROPIO' ? estado.salida_abierta_id : null,
-        inconsistente: incoherente ? 1 : 0,
-        inconsistencia_tipo: !incoherente ? null
-          : otraSede ? 'SALIDA_OTRA_SEDE'
-            : esIngreso ? 'INGRESO_ESTANDO_DENTRO' : 'SALIDA_ESTANDO_FUERA',
-        registrado_por: sesion.usuario,
-        clave_cliente: entrada.clave_cliente,
-      });
+      // Varios Seres Queridos: una fila por cada uno, enlazadas por grupo_id. La clave del reintento va en la primera.
+      const ids = [];
+      for (const [i, filaColumnas] of porSerQuerido(columnas).entries()) {
+        ids.push(await repoEventos.insertar(conn, {
+          sede_id: sesion.sede_id,
+          sentido: entrada.sentido,
+          tipo_vehiculo: tipo,
+          placa: entrada.placa,
+          vehiculo_id: vehiculo ? vehiculo.id : null,
+          vehiculo_externo_id: vehiculoExternoId,
+          ...filaColumnas,
+          // Solo los propios dejan salida abierta: su ingreso cierra el viaje, sin importar la sede.
+          evento_par_id: esIngreso && tipo === 'PROPIO' ? estado.salida_abierta_id : null,
+          inconsistente: incoherente ? 1 : 0,
+          inconsistencia_tipo: !incoherente ? null
+            : otraSede ? 'SALIDA_OTRA_SEDE'
+              : esIngreso ? 'INGRESO_ESTANDO_DENTRO' : 'SALIDA_ESTANDO_FUERA',
+          registrado_por: sesion.usuario,
+          clave_cliente: i === 0 ? entrada.clave_cliente : null,
+        }));
+      }
+      if (ids.length > 1) await repoEventos.fijarGrupo(conn, ids);
+      // El estado apunta a la última fila, igual que al recalcularlo (el id más alto vigente).
+      const ultimoId = ids[ids.length - 1];
       await repoEstado.guardar(conn, {
         placa: entrada.placa,
         tipo_vehiculo: tipo,
         sede_id: sesion.sede_id,
         dentro: esIngreso ? 1 : 0,
-        ultimo_evento_id: id,
-        salida_abierta_id: !esIngreso && tipo === 'PROPIO' ? id : null,
+        ultimo_evento_id: ultimoId,
+        salida_abierta_id: !esIngreso && tipo === 'PROPIO' ? ultimoId : null,
       });
-      const creado = await repoEventos.obtener(conn, id);
-      await registrarAuditoria(conn, {
-        usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: id,
-        accion: incoherente ? 'FORZAR' : 'CREAR', despues: creado, ip: ctx.ip,
-      });
-      return creado;
+      for (const id of ids) {
+        await registrarAuditoria(conn, {
+          usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: id,
+          accion: incoherente ? 'FORZAR' : 'CREAR', despues: await repoEventos.obtener(conn, id), ip: ctx.ip,
+        });
+      }
+      return conGrupo(conn, await repoEventos.obtener(conn, ids[0]));
     });
   }
 
@@ -157,7 +180,6 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
   /** Lo que se corrige de un evento, tal como está guardado. */
   const datosDe = (e) => ({
     motivo_id: e.motivo_id, asistencia_id: e.asistencia_id,
-    asistencia_ids: e.referencia && Array.isArray(e.referencia.asistencias) ? e.referencia.asistencias.map((a) => a.id) : null,
     exequia_id: e.exequia_id, referencia_texto: e.referencia_texto,
     referencia_snapshot: e.referencia, ...destinoDe(e.referencia), opcion: e.opcion, conductor_usuario: e.conductor_usuario, conductor_nombre: e.conductor_nombre,
     conductor_documento: e.conductor_documento, conductor_otro: e.conductor_otro, empresa: e.empresa,
@@ -167,13 +189,13 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
 
   async function corregir(id, body, sesion, ctx = {}) {
     const cambios = leerCambiosCorreccion(body);
+    // Agregar un Ser Querido es crear otra fila: eso es un registro nuevo, no una corrección.
+    if (cambios.asistencia_ids && cambios.asistencia_ids.length > 1) throw regla(VARIOS_AL_CORREGIR);
     const actual = await cargarEditable(id, sesion, 'El registro está anulado');
     const cambia = (campos) => campos.some((c) => c in cambios);
     // Si cambia algún dato del conductor, los del conductor salen solo de `cambios`: nada se hereda del anterior.
     const base = datosDe(actual);
     if (cambia(CAMPOS_CONDUCTOR)) for (const c of CAMPOS_CONDUCTOR) base[c] = null;
-    // Una referencia nueva con una sola asistencia (asistencia_id) reemplaza la lista guardada.
-    if (cambia(CAMPOS_REFERENCIA) && !('asistencia_ids' in cambios)) base.asistencia_ids = null;
     const { columnas } = await resolutor.resolver({
       tipo: actual.tipo_vehiculo,
       sentido: actual.sentido,
@@ -181,6 +203,11 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
       conservar: { referencia: !cambia(CAMPOS_REFERENCIA), conductor: !cambia(CAMPOS_CONDUCTOR) },
     });
     if (actual.inconsistente && !columnas.observaciones) throw regla('El registro forzado necesita una observación');
+    if (actual.grupo_id && columnas.motivo_id !== actual.motivo_id) {
+      throw regla('El motivo no se cambia en un registro con varios Seres Queridos; anúlalo y regístralo de nuevo');
+    }
+    // Lo que comparte el vehículo (conductores, opción, km, observaciones) cambia en todas las filas del grupo.
+    const compartidos = CAMPOS_DEL_GRUPO.filter((c) => (CAMPOS_CONDUCTOR.includes(c) ? cambia(CAMPOS_CONDUCTOR) : c in cambios));
 
     return conTransaccion(bd, async (conn) => {
       const antes = await repoEventos.obtener(conn, id, { bloquear: true });
@@ -194,7 +221,18 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
       await registrarAuditoria(conn, {
         usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: id, accion: 'CORREGIR', antes, despues, ip: ctx.ip,
       });
-      return despues;
+      if (actual.grupo_id && compartidos.length) {
+        const otras = (await repoEventos.filasDelGrupo(conn, actual.grupo_id, { bloquear: true })).filter((f) => f.id !== id && !f.anulado);
+        const valores = Object.fromEntries(compartidos.map((c) => [c, columnas[c]]));
+        for (const otra of otras) {
+          await repoEventos.actualizar(conn, otra.id, valores, sesion.usuario);
+          await registrarAuditoria(conn, {
+            usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: otra.id, accion: 'CORREGIR',
+            antes: otra, despues: await repoEventos.obtener(conn, otra.id), ip: ctx.ip,
+          });
+        }
+      }
+      return conGrupo(conn, despues);
     });
   }
 
@@ -220,6 +258,7 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
 
   async function anular(id, body, sesion, ctx = {}) {
     const motivo = typeof (body && body.motivo) === 'string' ? body.motivo.trim() : '';
+    const todoElGrupo = Boolean(body && body.todo_el_grupo === true);
     if (!motivo) throw new PorteriaError(400, 'VALIDACION', 'Escribe el motivo de la anulación');
     if (motivo.length > 255) throw new PorteriaError(400, 'VALIDACION', 'El motivo de la anulación es demasiado largo');
     const actual = await cargarEditable(id, sesion, 'El registro ya está anulado');
@@ -229,21 +268,31 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
       const fila = await repoEstado.bloquear(conn, actual.placa);
       const antes = await repoEventos.obtener(conn, id, { bloquear: true });
       if (antes.anulado) throw new PorteriaError(409, 'ANULADO', 'El registro ya está anulado');
-      const pareados = await repoEventos.pareadosCon(conn, id);
-      await repoEventos.anular(conn, id, { usuario: sesion.usuario, motivo });
+      // Con varios Seres Queridos se anula esta fila o, si se pide, todas las vigentes del grupo.
+      const grupo = antes.grupo_id ? await repoEventos.filasDelGrupo(conn, antes.grupo_id, { bloquear: true }) : [];
+      const aAnular = [antes, ...(todoElGrupo ? grupo.filter((f) => f.id !== id && !f.anulado) : [])];
+      const pareados = [];
+      for (const evento of aAnular) {
+        pareados.push(...await repoEventos.pareadosCon(conn, evento.id));
+        await repoEventos.anular(conn, evento.id, { usuario: sesion.usuario, motivo });
+        await registrarAuditoria(conn, {
+          usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: evento.id, accion: 'ANULAR',
+          antes: evento, despues: await repoEventos.obtener(conn, evento.id), ip: ctx.ip,
+        });
+      }
+      // Si queda otra fila vigente del grupo, el ingreso que cerraba el viaje pasa a cerrarlo con ella.
+      const quedan = grupo.filter((f) => !aAnular.some((a) => a.id === f.id) && !f.anulado);
+      if (quedan.length) await repoEventos.repararPar(conn, pareados.map((p) => p.id), quedan[quedan.length - 1].id);
       await recalcularEstado(conn, actual.placa, fila);
       const despues = await repoEventos.obtener(conn, id);
-      await registrarAuditoria(conn, {
-        usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: id, accion: 'ANULAR', antes, despues, ip: ctx.ip,
-      });
-      // El ingreso que cerraba este viaje queda sin par: también se audita.
+      // El ingreso que cerraba este viaje cambia de par o queda sin él: también se audita.
       for (const previo of pareados) {
         await registrarAuditoria(conn, {
           usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: previo.id, accion: 'CORREGIR',
           antes: previo, despues: await repoEventos.obtener(conn, previo.id), ip: ctx.ip,
         });
       }
-      return despues;
+      return conGrupo(conn, despues);
     });
   }
 
@@ -252,7 +301,7 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
     corregir,
     anular,
     listar: (filtros, opciones) => repoEventos.listar(bd.obtener(), filtros, opciones),
-    obtener: (id) => repoEventos.obtener(bd.obtener(), id),
+    obtener: async (id) => conGrupo(bd.obtener(), await repoEventos.obtener(bd.obtener(), id)),
   };
 }
 
