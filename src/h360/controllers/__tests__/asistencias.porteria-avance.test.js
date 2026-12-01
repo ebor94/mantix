@@ -122,7 +122,26 @@ function bdDoble({
   });
 
   // Aplica al listado de eventos los filtros que la consulta declara.
+  //
+  // De quién es el evento también se decide leyendo el SQL: `asistencia_id`
+  // siempre, y la lista de `$.asistencias[].id` SOLO si la consulta trae la
+  // rama de JSON_TABLE. Así, si alguien le quita esa rama, las pruebas del
+  // vehículo compartido fallan en vez de pasar con un doble complaciente.
+  //
+  // Los ids se comparan con == a propósito: en el JSON se guardan como enteros
+  // (la prueba de portería muestra que ['10', 12] se normaliza a [10, 12]) y
+  // por la URL llegan como string. Que el match funcione igual es parte de lo
+  // que se prueba acá.
+  const miraElJson = q =>
+    /JSON_TABLE\(\s*e\.referencia_snapshot,\s*'\$\.asistencias\[\*\]'/.test(q);
+  /* eslint-disable eqeqeq */
+  const esDelCaso = (e, q) =>
+    (e.asistencia_id ?? ID) == ID ||
+    (miraElJson(q) && (e.asistencias || []).some(a => a.id == ID));
+  /* eslint-enable eqeqeq */
+
   const hayEvento = q => eventos.some(e =>
+    esDelCaso(e, q) &&
     (!/sentido\s*=\s*'INGRESO'/.test(q) || e.sentido === 'INGRESO') &&
     (!/anulado\s*=\s*0/.test(q)        || e.anulado === 0));
 
@@ -477,5 +496,130 @@ describe('tieneIngresoPorteria', () => {
 
     for (const q of bd.consultas.filter(c => /por_eventos/.test(c)))
       expect(q).not.toMatch(/INSERT|UPDATE|DELETE/i);
+  });
+});
+
+// ── El vehículo que trae a varios Seres Queridos ───────────────────────────
+//
+// Portería puede registrar UN evento para varios Seres Queridos que llegan en
+// el mismo vehículo: `asistencia_ids` admite hasta 10 (su openapi.yaml),
+// `asistencia_id` guarda al PRIMERO y los demás quedan en
+// `referencia_snapshot.$.asistencias[].id` (migración 010 de Portería,
+// textual). Es una función deliberada de ese módulo, no un accidente.
+//
+// Mientras el portón mirara solo `asistencia_id`, el segundo Ser Querido del
+// vehículo no podía avanzar a PRESERVACION y el aviso le pedía a portería
+// registrar una llegada que portería ya había registrado: un bloqueo sin
+// salida con un mensaje que manda a hacer algo que ya está hecho. Y es el peor
+// momento para dejar a una familia esperando.
+//
+// Medido contra producción cuando se arregló: 0 de 160 ingresos no anulados
+// usaban todavía la lista del JSON, así que no había casos afectados. El portón
+// se había desplegado minutos antes.
+describe('tieneIngresoPorteria con registro compartido', () => {
+  // El id del OTRO Ser Querido que viajaba en el mismo vehículo. Queda en
+  // asistencia_id porque portería lo recibió primero.
+  const OTRO = 777;
+
+  // El evento del vehículo compartido: asistencia_id es el del otro caso y el
+  // de este Ser Querido solo está en la lista del JSON. Los ids van como
+  // enteros, igual que los guarda portería.
+  const INGRESO_COMPARTIDO = {
+    sentido: 'INGRESO', anulado: 0, asistencia_id: OTRO,
+    asistencias: [{ id: OTRO }, { id: ID }],
+  };
+
+  test.each([
+    ['el id está en asistencia_id → sí',
+      [{ sentido: 'INGRESO', anulado: 0, asistencia_id: ID }],                       true],
+    ['el id está solo en la lista del JSON → sí',
+      [INGRESO_COMPARTIDO],                                                          true],
+    ['el id no está en ninguno de los dos → no',
+      [{ sentido: 'INGRESO', anulado: 0, asistencia_id: OTRO, asistencias: [{ id: OTRO }, { id: 999 }] }],
+                                                                                     false],
+    ['el evento compartido está anulado → no',
+      [{ ...INGRESO_COMPARTIDO, anulado: 1 }],                                       false],
+    ['el evento compartido es una SALIDA → no',
+      [{ ...INGRESO_COMPARTIDO, sentido: 'SALIDA' }],                                false],
+    ['referencia_snapshot NULL (sin lista) y el id en asistencia_id → sí',
+      [{ sentido: 'INGRESO', anulado: 0, asistencia_id: ID, asistencias: null }],    true],
+    ['referencia_snapshot NULL y el id en otro caso → no',
+      [{ sentido: 'INGRESO', anulado: 0, asistencia_id: OTRO, asistencias: null }],  false],
+    ['compartido anulado + propio válido → sí',
+      [{ ...INGRESO_COMPARTIDO, anulado: 1 },
+       { sentido: 'INGRESO', anulado: 0, asistencia_id: ID }],                       true],
+  ])('%s', async (_, eventos, esperado) => {
+    bdDoble({ eventos });
+    await expect(tieneIngresoPorteria(ID)).resolves.toBe(esperado);
+  });
+
+  // El id llega por la URL como string y en el JSON está guardado como entero:
+  // el match tiene que funcionar igual con las dos formas.
+  test('el id como string reconoce el entero del JSON', async () => {
+    bdDoble({ eventos: [INGRESO_COMPARTIDO] });
+    await expect(tieneIngresoPorteria(String(ID))).resolves.toBe(true);
+  });
+
+  // La rama del JSON tiene que estar en el SQL, con el id parametrizado en los
+  // dos lugares y nunca interpolado: el id viene de la URL.
+  test('la consulta trae la rama de JSON_TABLE y el id va parametrizado', async () => {
+    const bd = bdDoble({ eventos: [INGRESO_COMPARTIDO] });
+    await tieneIngresoPorteria(ID);
+
+    const q = bd.consultas.find(c => /por_eventos/.test(c));
+    expect(q).toMatch(/e\.asistencia_id\s*=\s*\?/);
+    expect(q).toMatch(/JSON_TABLE\(e\.referencia_snapshot, '\$\.asistencias\[\*\]'/);
+    expect(q).toMatch(/COLUMNS \(asistencia_id BIGINT PATH '\$\.id'\)/);
+    expect(q).toMatch(/ja\.asistencia_id\s*=\s*\?/);
+    // JSON_CONTAINS no: con snapshot NULL o sin la clave `asistencias` devuelve
+    // NULL en vez de 0, y su CAST(? AS JSON) revienta con un id no numérico.
+    expect(q).not.toMatch(/JSON_CONTAINS/);
+    // Y el id nunca va pegado al texto de la consulta.
+    expect(q).not.toMatch(new RegExp(String(ID)));
+    expect(db.query.mock.calls.find(([c]) => /por_eventos/.test(c))[1]).toEqual([ID, ID]);
+
+    // Ampliar el WHERE no puede haber costado los dos filtros de la regla.
+    expect(q).toMatch(/e\.sentido\s*=\s*'INGRESO'/);
+    expect(q).toMatch(/e\.anulado\s*=\s*0/);
+  });
+
+  // Las dos puertas tienen que decir lo mismo que el renglón del F-01, o se
+  // cambia un bloqueo por otro: la pantalla diría «falta el ingreso» sobre un
+  // caso que el backend sí deja pasar.
+  test('puerta 1: el botón avanza con el ingreso que viene por el JSON', async () => {
+    const bd = bdDoble({ eventos: [INGRESO_COMPARTIDO] });
+    const res = resDoble();
+
+    await cambiarEstado(reqAvance(), res, jest.fn());
+
+    expect(res.codigo).toBe(200);
+    expect(res.cuerpo.falta_ingreso_porteria).toBeUndefined();
+    expect(bd.estado).toBe('PRESERVACION');
+  });
+
+  test('puerta 2: cerrar la última etapa avanza con el ingreso del JSON', async () => {
+    const bd = bdDoble({ eventos: [INGRESO_COMPARTIDO], etapasCerradas: ['F02_INVENTARIO_CUERPO'] });
+    const res = resDoble();
+
+    await guardarEtapa(reqEtapaF08(), res, jest.fn());
+
+    expect(res.cuerpo.ok).toBe(true);
+    expect(bd.estado).toBe('PRESERVACION');
+  });
+
+  // Y el bloqueo sigue en pie para el caso que de verdad no tiene ingreso: el
+  // arreglo no podía volverse un colador que abra el portón con el evento de
+  // otro Ser Querido.
+  test('un evento compartido de OTROS dos casos no abre este portón', async () => {
+    const bd = bdDoble({
+      eventos: [{ sentido: 'INGRESO', anulado: 0, asistencia_id: OTRO, asistencias: [{ id: OTRO }, { id: 888 }] }],
+    });
+    const res = resDoble();
+
+    await cambiarEstado(reqAvance(), res, jest.fn());
+
+    expect(res.codigo).toBe(409);
+    expect(res.cuerpo.falta_ingreso_porteria).toBe(true);
+    expect(bd.estado).toBe('ASISTENCIA');
   });
 });

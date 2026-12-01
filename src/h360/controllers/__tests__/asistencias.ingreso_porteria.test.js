@@ -25,7 +25,8 @@ function resFalso() {
 }
 
 // Una fila como la devuelve la consulta: la fecha ya viene formateada por
-// DATE_FORMAT y el conteo por COUNT(*) OVER ().
+// DATE_FORMAT, el conteo por COUNT(*) OVER () y `compartido` como el 0/1 que
+// da MySQL para un booleano.
 function evento(extra = {}) {
   return {
     registrado_at:  '2026-11-30 14:30',
@@ -34,6 +35,7 @@ function evento(extra = {}) {
     inconsistencia_tipo: null,
     motivo_codigo:  'SERES_QUERIDOS',
     motivo_nombre:  'Seres queridos',
+    compartido:     0,
     ingresos:       1,
     ...extra,
   };
@@ -92,6 +94,7 @@ describe('ingresoPorteria', () => {
         motivo_nombre:  'Seres queridos',
         inconsistente:  0,
         inconsistencia_tipo: null,
+        compartido:     false,
       },
       ingresos: 1,
     });
@@ -160,7 +163,9 @@ describe('ingresoPorteria', () => {
     const [sql, params] = db.query.mock.calls[1];
     expect(sql).toMatch(/e\.anulado = 0/);
     expect(sql).toMatch(/e\.sentido = 'INGRESO'/);
-    expect(params).toEqual(['351']);
+    // Dos placeholders, el mismo id: uno para `asistencia_id` y otro para la
+    // lista del JSON de un registro compartido.
+    expect(params).toEqual(['351', '351']);
     // Con el único evento anulado, la asistencia queda sin ingreso que mostrar.
     expect(res.cuerpo).toEqual({ ingreso: null, ingresos: 0 });
   });
@@ -303,7 +308,7 @@ describe('ingresoPorteria', () => {
       resFalso(), e => { throw e });
 
     expect(db.query.mock.calls[0][1]).toEqual(['351']);
-    expect(db.query.mock.calls[1][1]).toEqual(['351']);
+    expect(db.query.mock.calls[1][1]).toEqual(['351', '351']);
   });
 
   test('un fallo de la base va al manejador de errores, no se traga', async () => {
@@ -312,5 +317,164 @@ describe('ingresoPorteria', () => {
     await ingresoPorteria({ params: { id: '351' } }, resFalso(), next);
 
     expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'ER_NO_SUCH_TABLE' }));
+  });
+
+  // ── Vehículo compartido ──────────────────────────────────────────────────
+  //
+  // Portería puede meter a varios Seres Queridos en UN evento (hasta 10 según
+  // su openapi.yaml): `asistencia_id` guarda al primero y los demás van a
+  // `referencia_snapshot.$.asistencias[].id` (migración 010 de Portería). Si
+  // esta consulta mirara solo `asistencia_id`, al segundo Ser Querido del
+  // vehículo le faltaría el renglón del F-01 y su familia se quedaría sin la
+  // hora de llegada, con el evento registrado y todo.
+  describe('registro compartido: varios Seres Queridos en un evento', () => {
+    test('el WHERE mira asistencia_id Y la lista del JSON, con el id parametrizado', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        .mockResolvedValueOnce([[]]);
+      await ingresoPorteria({ params: { id: '351' } }, resFalso(), e => { throw e });
+
+      const [sql, params] = db.query.mock.calls[1];
+      expect(sql).toMatch(/e\.asistencia_id = \?/);
+      // JSON_TABLE y no JSON_CONTAINS: con snapshot NULL o sin la clave
+      // `asistencias`, JSON_CONTAINS devuelve NULL en vez de 0, y obliga a
+      // CAST(? AS JSON), que con un id no numérico revienta la consulta.
+      expect(sql).toMatch(/JSON_TABLE\(e\.referencia_snapshot, '\$\.asistencias\[\*\]'/);
+      expect(sql).toMatch(/COLUMNS \(asistencia_id BIGINT PATH '\$\.id'\)/);
+      expect(sql).not.toMatch(/JSON_CONTAINS/);
+      // El id va siempre por placeholder: nunca interpolado en el texto.
+      expect(sql).not.toMatch(/351/);
+      expect(params).toEqual(['351', '351']);
+      // Y no se pierde ningún filtro al ampliar el WHERE.
+      expect(sql).toMatch(/e\.sentido = 'INGRESO'/);
+      expect(sql).toMatch(/e\.anulado = 0/);
+    });
+
+    // El Ser Querido que está en `asistencia_id` sigue viéndose igual: es el
+    // caso de los 160 ingresos que hay hoy en producción.
+    test('reconoce al que está en asistencia_id', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        .mockResolvedValueOnce([[evento()]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '351' } }, res, e => { throw e });
+
+      expect(res.cuerpo.ingreso.registrado_at).toBe('2026-11-30 14:30');
+      expect(res.cuerpo.ingreso.compartido).toBe(false);
+      expect(res.cuerpo.ingresos).toBe(1);
+    });
+
+    // El segundo del vehículo: la base lo devuelve porque su id está en el
+    // JSON, y el controlador lo muestra igual que a cualquier otro.
+    test('reconoce al que está solo en la lista del JSON, y lo marca compartido', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 352 }]])
+        .mockResolvedValueOnce([[evento({ compartido: 1 })]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '352' } }, res, e => { throw e });
+
+      expect(res.codigo).toBe(200);
+      expect(res.cuerpo.ingreso.registrado_at).toBe('2026-11-30 14:30');
+      // El renglón del F-01 puede decir «registrado junto a otro Ser Querido»:
+      // así nadie se extraña de ver un vehículo que además trajo a alguien más,
+      // ni sale a buscar un registro que no falta.
+      expect(res.cuerpo.ingreso.compartido).toBe(true);
+    });
+
+    // Un caso que no está ni en `asistencia_id` ni en el JSON de ningún evento
+    // sigue sin ingreso: ampliar el WHERE no puede volverse un colador que le
+    // regale el ingreso de otro caso.
+    test('no reconoce a quien no está en ninguno de los dos', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 777 }]])
+        .mockResolvedValueOnce([[]]);
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '777' } }, res, e => { throw e });
+
+      expect(res.codigo).toBe(200);
+      expect(res.cuerpo).toEqual({ ingreso: null, ingresos: 0 });
+      expect(buscarUsuarioPorSam).not.toHaveBeenCalled();
+    });
+
+    // `referencia_snapshot` es nullable y hoy está en NULL en 210 de los 341
+    // eventos: la consulta no se puede romper ni descartar esas filas.
+    test('referencia_snapshot NULL no rompe ni esconde el ingreso', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        // Snapshot NULL: JSON_LENGTH da NULL y el COALESCE del SQL lo deja en 0.
+        .mockResolvedValueOnce([[evento({ compartido: 0 })]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      const next = jest.fn();
+      await ingresoPorteria({ params: { id: '351' } }, res, next);
+
+      expect(next).not.toHaveBeenCalled();
+      expect(res.cuerpo.ingreso.registrado_at).toBe('2026-11-30 14:30');
+      expect(res.cuerpo.ingreso.compartido).toBe(false);
+      // El COALESCE es lo que evita que un snapshot NULL devuelva compartido:null
+      // en el JSON de respuesta, que no es un «no».
+      const [sql] = db.query.mock.calls[1];
+      expect(sql).toMatch(/COALESCE\(JSON_LENGTH\(e\.referencia_snapshot->'\$\.asistencias'\) > 1, 0\) AS compartido/);
+    });
+
+    // Si `compartido` llegara como NULL igual tiene que salir booleano: la
+    // pantalla no puede recibir null donde espera sí o no.
+    test('compartido nulo sale como false, no como null', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        .mockResolvedValueOnce([[evento({ compartido: null })]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '351' } }, res, e => { throw e });
+
+      expect(res.cuerpo.ingreso.compartido).toBe(false);
+    });
+
+    // El conteo sale del MISMO WHERE ampliado, así que incluye los ingresos que
+    // el Ser Querido tiene por la lista del JSON. Si contara solo los de
+    // `asistencia_id` diría «1 ingreso» mientras muestra uno que no contó, y la
+    // advertencia de la pantalla se callaría justo cuando hace falta.
+    test('el conteo incluye los ingresos que vienen por el JSON', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 352 }]])
+        .mockResolvedValueOnce([[evento({
+          registrado_at: '2026-11-30 08:05',
+          compartido: 1,
+          ingresos: 2,
+        })]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '352' } }, res, e => { throw e });
+
+      expect(res.cuerpo.ingresos).toBe(2);
+      // El COUNT(*) OVER () va en la misma consulta que el WHERE ampliado: la
+      // ventana se calcula después del WHERE y antes del LIMIT.
+      const [sql] = db.query.mock.calls[1];
+      expect(sql).toMatch(/COUNT\(\*\) OVER \(\) AS ingresos/);
+      const posWhere = sql.indexOf('WHERE');
+      expect(sql.indexOf('JSON_TABLE')).toBeGreaterThan(posWhere);
+      expect(sql.indexOf('LIMIT 1')).toBeGreaterThan(sql.indexOf('JSON_TABLE'));
+    });
+
+    // El frontend desplegado consume { ingreso, ingresos } y no se puede
+    // cambiar la forma de la respuesta: `compartido` entra DENTRO de `ingreso`.
+    test('la forma de la respuesta no cambia', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        .mockResolvedValueOnce([[evento({ compartido: 1 })]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '351' } }, res, e => { throw e });
+
+      expect(Object.keys(res.cuerpo).sort()).toEqual(['ingreso', 'ingresos']);
+    });
   });
 });

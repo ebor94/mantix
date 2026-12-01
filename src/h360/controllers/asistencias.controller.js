@@ -266,6 +266,55 @@ async function tieneVelacion(asistenciaId) {
 }
 
 /**
+ * El pedazo de WHERE que decide si un evento de portería es de esta asistencia.
+ *
+ * Portería puede registrar UN solo evento para varios Seres Queridos —un
+ * vehículo que trae dos— y es una función deliberada de ese módulo:
+ * `asistencia_ids` admite hasta 10 (su openapi.yaml), `asistencia_id` guarda
+ * solo el PRIMERO y los demás quedan en `referencia_snapshot.$.asistencias[].id`
+ * (migración 010 del módulo de Portería, textual). Mirar solo `asistencia_id`
+ * deja al segundo Ser Querido del vehículo sin su ingreso y sin sus salidas:
+ * no ve el renglón del F-01, no ve el bloque del F-90 y —lo grave— no puede
+ * avanzar a PRESERVACION, con un aviso que le pide a portería registrar una
+ * llegada que portería ya registró. Bloqueo sin salida.
+ *
+ * Por eso el fragmento vive en UNA constante y lo usan los tres lugares que
+ * leen `por_eventos` (el portón, /ingreso-porteria y /salidas-porteria): si
+ * uno reconociera el JSON y otro no, la pantalla diría «falta el ingreso» y
+ * apagaría el botón sobre un caso que el backend sí deja pasar —se cambiaría
+ * un bloqueo por otro—. Teniéndolo acá no se pueden separar por descuido.
+ *
+ * Se usa JSON_TABLE dentro de un EXISTS, y no
+ * `JSON_CONTAINS(referencia_snapshot->'$.asistencias[*].id', CAST(? AS JSON))`,
+ * por tres razones medidas contra la base (MySQL 8.0.46):
+ *   1. `referencia_snapshot` es nullable y hoy está en NULL en 210 de 341
+ *      eventos; además los registros de un solo Ser Querido no traen la clave
+ *      `asistencias`. En los tres casos JSON_CONTAINS devuelve NULL, no 0:
+ *      lógica de tres valores dentro de un OR, que hoy excluye bien pero se
+ *      vuelve una trampa el día que alguien la envuelva en un NOT. JSON_TABLE
+ *      no produce filas y el EXISTS vale 0, siempre.
+ *   2. El id llega por la URL como string y JSON_CONTAINS obliga a
+ *      `CAST(? AS JSON)`, que con un id no numérico revienta con
+ *      ER_INVALID_JSON_TEXT_IN_PARAM: un 500 donde debería haber un 404.
+ *      Acá la comparación es BIGINT = ?, y MySQL convierte el string solo
+ *      (verificado: '10' matchea el entero 10, y '1' NO matchea 10 ni 12).
+ *   3. Es el estilo que el propio módulo de Portería usa sobre esta misma ruta
+ *      del JSON en su vista `v_por_movimientos` (migración 010): una sola forma
+ *      de leer el mismo dato.
+ *
+ * Lleva DOS parámetros, el mismo id de asistencia en los dos, siempre
+ * parametrizado y nunca interpolado.
+ *
+ * Acá solo se LEE `por_eventos`, del módulo de Portería: ni se escribe ni se
+ * toca su esquema.
+ */
+const EVENTO_ES_DE_LA_ASISTENCIA = `(e.asistencia_id = ?
+                         OR EXISTS(SELECT 1
+                                     FROM JSON_TABLE(e.referencia_snapshot, '$.asistencias[*]'
+                                            COLUMNS (asistencia_id BIGINT PATH '$.id')) ja
+                                    WHERE ja.asistencia_id = ?))`
+
+/**
  * ¿Portería registró el ingreso del Ser Querido?
  *
  * Es el portón para salir de ASISTENCIA. Sin este evento no queda registro de
@@ -291,17 +340,14 @@ async function tieneVelacion(asistenciaId) {
  * nombrar el motivo: acá un `motivo_id` huérfano haría que el JOIN descartara
  * la fila y trabaría un caso que sí tiene ingreso.
  *
- * Límite conocido y deliberado: cuando portería registra UN evento para varios
- * Seres Queridos —un vehículo que trae dos—, `asistencia_id` guarda solo el
- * primero y los demás quedan en `referencia_snapshot.$.asistencias[].id`
- * (migración 010 del módulo de Portería). Este portón mira solo
- * `asistencia_id`, igual que /ingreso-porteria, para que el portón y el
- * renglón del F-01 digan siempre lo mismo: si acá se contara el JSON y allá
- * no, la pantalla mostraría «falta el ingreso» y apagaría el botón sobre un
- * caso que el backend sí dejaría pasar, y no habría por dónde avanzar. El
- * segundo Ser Querido de un registro compartido queda entonces frenado: hay
- * que destrabarlo registrándole su propio ingreso. El día que haya que
- * cubrirlo, se cambian los dos lugares juntos.
+ * El registro compartido YA ESTÁ CUBIERTO y dejó de ser un límite conocido:
+ * cuando portería mete a varios Seres Queridos en un mismo evento, el portón
+ * reconoce también al que quedó en `referencia_snapshot.$.asistencias[].id`
+ * (ver EVENTO_ES_DE_LA_ASISTENCIA). Antes solo miraba `asistencia_id` y el
+ * segundo Ser Querido del vehículo quedaba frenado sin salida, con un aviso
+ * que le pedía a portería registrar una llegada que ya estaba registrada. Los
+ * tres lugares que leen `por_eventos` comparten el mismo fragmento, así que el
+ * portón y el renglón del F-01 siguen diciendo lo mismo.
  *
  * Medido contra producción: portería empezó a registrar alrededor del 25-26 de
  * noviembre de 2026 —antes de eso ningún caso tiene evento— y desde entonces 29
@@ -315,11 +361,11 @@ async function tieneVelacion(asistenciaId) {
  */
 async function tieneIngresoPorteria(asistenciaId) {
   const [[r]] = await db.query(
-    `SELECT EXISTS(SELECT 1 FROM por_eventos
-                    WHERE asistencia_id = ?
-                      AND sentido = 'INGRESO'
-                      AND anulado = 0) AS hay`,
-    [asistenciaId]
+    `SELECT EXISTS(SELECT 1 FROM por_eventos e
+                    WHERE ${EVENTO_ES_DE_LA_ASISTENCIA}
+                      AND e.sentido = 'INGRESO'
+                      AND e.anulado = 0) AS hay`,
+    [asistenciaId, asistenciaId]
   )
   return !!r.hay
 }
@@ -706,6 +752,16 @@ async function nombreDePortero(sam) {
  *
  * - Se leen los eventos de `por_eventos`, del módulo de Portería. Acá solo se
  *   lee: ni se escribe ni se toca su esquema.
+ * - El evento se reconoce con EVENTO_ES_DE_LA_ASISTENCIA, el mismo fragmento
+ *   que usa el portón de PRESERVACION: así entra también el Ser Querido que
+ *   llegó en un vehículo compartido y quedó en `$.asistencias[].id` en vez de
+ *   en `asistencia_id`. Sin eso el renglón no aparecía y la familia del segundo
+ *   Ser Querido se quedaba sin la hora de llegada.
+ * - `compartido` dice si ese evento trajo a más de un Ser Querido. Es para que
+ *   nadie se extrañe de ver un vehículo que además trajo a alguien más, ni
+ *   salga a buscar un registro «que falta». Va envuelto en COALESCE porque
+ *   `JSON_LENGTH` sobre un snapshot NULL o sin la clave `asistencias` devuelve
+ *   NULL, y un null en el JSON de respuesta no es un «no».
  * - `anulado = 0`: un ingreso anulado no es un ingreso. Hoy no hay ninguno
  *   anulado, pero la columna existe y el día que se use mostrar el evento
  *   anulado sería mentirle a la familia. La vista `v_por_movimientos` del
@@ -716,6 +772,12 @@ async function nombreDePortero(sam) {
  *   pantalla pueda advertir la anomalía en vez de esconderla. El conteo sale
  *   con COUNT(*) OVER (), que se calcula antes del LIMIT: un solo viaje a la
  *   base.
+ * - El conteo `ingresos` sale del MISMO WHERE ampliado, así que cuenta también
+ *   los ingresos que el Ser Querido tiene por la lista del JSON: si contara
+ *   solo los de `asistencia_id` diría «1 ingreso» mientras muestra uno que no
+ *   contó, y la advertencia de la pantalla se callaría justo cuando hace falta.
+ *   Verificado contra producción con un caso real de dos ingresos: el conteo y
+ *   el evento elegido no cambian respecto de la consulta anterior.
  * - NO se filtra por motivo. Los tres motivos que aparecen atados a una
  *   asistencia son de seres queridos (SERES_QUERIDOS, la tercerizada y el
  *   traslado), así que todo INGRESO con `asistencia_id` es el del ser querido.
@@ -738,14 +800,15 @@ async function ingresoPorteria(req, res, next) {
               e.inconsistencia_tipo,
               m.codigo AS motivo_codigo,
               m.nombre AS motivo_nombre,
+              COALESCE(JSON_LENGTH(e.referencia_snapshot->'$.asistencias') > 1, 0) AS compartido,
               COUNT(*) OVER () AS ingresos
          FROM por_eventos e
          JOIN por_motivos m ON m.id = e.motivo_id
-        WHERE e.asistencia_id = ?
+        WHERE ${EVENTO_ES_DE_LA_ASISTENCIA}
           AND e.sentido = 'INGRESO'
           AND e.anulado = 0
         ORDER BY e.registrado_at ASC, e.id ASC
-        LIMIT 1`, [req.params.id])
+        LIMIT 1`, [req.params.id, req.params.id])
 
     // Una asistencia sin evento de portería no es un error: el ser querido
     // todavía no llegó, o llegó antes de que el módulo existiera. Se responde
@@ -762,6 +825,10 @@ async function ingresoPorteria(req, res, next) {
         motivo_nombre:      f.motivo_nombre,
         inconsistente:      f.inconsistente,
         inconsistencia_tipo: f.inconsistencia_tipo,
+        // Un solo renglón más en el F-01 («registrado junto a otro Ser
+        // Querido»), no un dato nuevo que haya que cruzar: quién más venía en
+        // el vehículo es del caso del otro, no de este.
+        compartido:         !!Number(f.compartido),
       },
       ingresos: Number(f.ingresos) || 1,
     })
@@ -787,6 +854,11 @@ async function ingresoPorteria(req, res, next) {
  * - Es una LISTA, no un dato único: excluyendo anuladas hay 28 casos con una
  *   salida y 6 con dos. Van todas, en orden ascendente de `registrado_at`, que
  *   es el orden en que ocurrieron: la primera salida arriba.
+ * - La salida se reconoce con EVENTO_ES_DE_LA_ASISTENCIA, el mismo fragmento
+ *   del portón y de /ingreso-porteria: entran también las del Ser Querido que
+ *   viajó en un vehículo compartido y quedó en `$.asistencias[].id` en vez de
+ *   en `asistencia_id`. Sin eso su F-90 salía sin el bloque de portería: el
+ *   vehículo que lo llevó existe y está registrado, pero su caso no lo veía.
  * - `anulado = 0`: una salida anulada no ocurrió. Hay 1 anulada hoy, y
  *   mostrarla sería contarle a la familia un viaje que portería ya corrigió.
  *   La vista `v_por_movimientos` del propio módulo filtra igual, pero no sirve
@@ -828,10 +900,10 @@ async function salidasPorteria(req, res, next) {
               m.nombre AS motivo_nombre
          FROM por_eventos e
          JOIN por_motivos m ON m.id = e.motivo_id
-        WHERE e.asistencia_id = ?
+        WHERE ${EVENTO_ES_DE_LA_ASISTENCIA}
           AND e.sentido = 'SALIDA'
           AND e.anulado = 0
-        ORDER BY e.registrado_at ASC, e.id ASC`, [req.params.id])
+        ORDER BY e.registrado_at ASC, e.id ASC`, [req.params.id, req.params.id])
 
     // La mayoría de los casos no tiene ningún evento de portería (41 salidas en
     // ~500 asistencias): el módulo es nuevo y no todo caso mueve vehículo. No es

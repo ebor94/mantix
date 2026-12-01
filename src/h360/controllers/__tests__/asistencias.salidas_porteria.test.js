@@ -150,7 +150,9 @@ describe('salidasPorteria', () => {
     const [sql, params] = db.query.mock.calls[1];
     expect(sql).toMatch(/e\.anulado = 0/);
     expect(sql).toMatch(/e\.sentido = 'SALIDA'/);
-    expect(params).toEqual(['351']);
+    // Dos placeholders, el mismo id: uno para `asistencia_id` y otro para la
+    // lista del JSON de un registro compartido.
+    expect(params).toEqual(['351', '351']);
     // Con su única salida anulada, el caso queda sin nada que mostrar.
     expect(res.cuerpo).toEqual({ salidas: [] });
   });
@@ -352,9 +354,10 @@ describe('salidasPorteria', () => {
       resFalso(), e => { throw e });
 
     expect(db.query.mock.calls[0][1]).toEqual(['351']);
-    expect(db.query.mock.calls[1][1]).toEqual(['351']);
+    expect(db.query.mock.calls[1][1]).toEqual(['351', '351']);
     // Y el id va como parámetro, no interpolado en el SQL.
     expect(db.query.mock.calls[1][0]).toMatch(/e\.asistencia_id = \?/);
+    expect(db.query.mock.calls[1][0]).not.toMatch(/351/);
   });
 
   test('un fallo de la base va al manejador de errores, no se traga', async () => {
@@ -384,5 +387,110 @@ describe('salidasPorteria', () => {
     expect(Object.keys(res.cuerpo).sort()).toEqual(['ingreso', 'ingresos']);
     expect(res.cuerpo.ingreso.registrado_at).toBe('2026-11-30 14:30');
     expect(db.query.mock.calls[1][0]).toMatch(/e\.sentido = 'INGRESO'/);
+  });
+
+  // ── Vehículo compartido ──────────────────────────────────────────────────
+  //
+  // Portería puede llevar a varios Seres Queridos en UN evento (hasta 10 según
+  // su openapi.yaml): `asistencia_id` guarda al primero y los demás van a
+  // `referencia_snapshot.$.asistencias[].id` (migración 010 de Portería). Si
+  // esta consulta mirara solo `asistencia_id`, el F-90 del segundo Ser Querido
+  // saldría sin el bloque de portería: el vehículo que lo llevó existe y está
+  // registrado, pero su caso no lo veía.
+  describe('registro compartido: varios Seres Queridos en un evento', () => {
+    test('el WHERE mira asistencia_id Y la lista del JSON, con el id parametrizado', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        .mockResolvedValueOnce([[]]);
+      await salidasPorteria({ params: { id: '351' } }, resFalso(), e => { throw e });
+
+      const [sql, params] = db.query.mock.calls[1];
+      expect(sql).toMatch(/e\.asistencia_id = \?/);
+      // JSON_TABLE y no JSON_CONTAINS: con snapshot NULL o sin la clave
+      // `asistencias`, JSON_CONTAINS devuelve NULL en vez de 0, y obliga a
+      // CAST(? AS JSON), que con un id no numérico revienta la consulta.
+      expect(sql).toMatch(/JSON_TABLE\(e\.referencia_snapshot, '\$\.asistencias\[\*\]'/);
+      expect(sql).toMatch(/COLUMNS \(asistencia_id BIGINT PATH '\$\.id'\)/);
+      expect(sql).not.toMatch(/JSON_CONTAINS/);
+      expect(sql).not.toMatch(/351/);
+      expect(params).toEqual(['351', '351']);
+      // Y no se pierde ningún filtro al ampliar el WHERE: el sentido es lo que
+      // separa este bloque del renglón de ingreso del F-01.
+      expect(sql).toMatch(/e\.sentido = 'SALIDA'/);
+      expect(sql).toMatch(/e\.anulado = 0/);
+      expect(sql).not.toMatch(/INGRESO/);
+    });
+
+    // El Ser Querido que está en `asistencia_id` sigue viéndose igual: es el
+    // caso de las 41 salidas que hay hoy en producción.
+    test('reconoce al que está en asistencia_id', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        .mockResolvedValueOnce([[salida()]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await salidasPorteria({ params: { id: '351' } }, res, e => { throw e });
+
+      expect(res.cuerpo.salidas).toHaveLength(1);
+      expect(res.cuerpo.salidas[0].placa).toBe('WGY123');
+    });
+
+    // El segundo del vehículo: la base lo devuelve porque su id está en el
+    // JSON, y el F-90 lista sus salidas como las de cualquier otro caso. Van
+    // las dos del mismo vehículo, en el orden en que ocurrieron.
+    test('reconoce al que está solo en la lista del JSON', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 352 }]])
+        .mockResolvedValueOnce([[
+          salida({ registrado_at: '2026-11-30 08:05', placa: 'UDX027' }),
+          salida({ registrado_at: '2026-11-30 15:40', placa: 'UDX027' }),
+        ]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await salidasPorteria({ params: { id: '352' } }, res, e => { throw e });
+
+      expect(res.codigo).toBe(200);
+      expect(res.cuerpo.salidas.map(s => s.registrado_at))
+        .toEqual(['2026-11-30 08:05', '2026-11-30 15:40']);
+      // La forma de la respuesta no cambia: el frontend desplegado consume
+      // { salidas }.
+      expect(Object.keys(res.cuerpo)).toEqual(['salidas']);
+    });
+
+    // Un caso que no está ni en `asistencia_id` ni en el JSON de ningún evento
+    // sigue sin salidas: ampliar el WHERE no puede volverse un colador que le
+    // regale las salidas de otro caso.
+    test('no reconoce a quien no está en ninguno de los dos', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 777 }]])
+        .mockResolvedValueOnce([[]]);
+      const res = resFalso();
+      await salidasPorteria({ params: { id: '777' } }, res, e => { throw e });
+
+      expect(res.codigo).toBe(200);
+      expect(res.cuerpo).toEqual({ salidas: [] });
+      expect(buscarUsuarioPorSam).not.toHaveBeenCalled();
+    });
+
+    // `referencia_snapshot` es nullable y hoy está en NULL en 210 de los 341
+    // eventos: la consulta no se puede romper ni descartar esas filas.
+    test('referencia_snapshot NULL no rompe ni esconde las salidas', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        .mockResolvedValueOnce([[salida()]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      const next = jest.fn();
+      await salidasPorteria({ params: { id: '351' } }, res, next);
+
+      expect(next).not.toHaveBeenCalled();
+      expect(res.cuerpo.salidas).toHaveLength(1);
+      // JSON_TABLE sobre un snapshot NULL no produce filas: el EXISTS vale 0 y
+      // el OR deja pasar la fila por `asistencia_id`, sin NULL de por medio.
+      expect(db.query.mock.calls[1][0]).toMatch(/OR EXISTS\(SELECT 1/);
+    });
   });
 });
