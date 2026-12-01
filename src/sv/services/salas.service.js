@@ -12,11 +12,13 @@ const {
 const { ROLES, AREAS } = require('../config/constants');
 const { areaIdsAccesibles } = require('../utils/acceso');
 const { primerTelefonoValido, formatearNombre } = require('../utils/contratante');
+const { ordenServicioValida } = require('../utils/ordenServicio');
 const repo = require('./homenajesSala.repo');
 const datosServicio = require('./datosServicio');
 const personas = require('./personas.service');
 const gestiones = require('./gestiones.service');
 const ventas = require('./ventas.service');
+const { registrarCambios } = require('./cambiosDatos.service');
 const SalaError = require('./salaError');
 const logger = require('../../utils/logger');
 
@@ -221,6 +223,9 @@ async function atender(homenajeId, user, body = {}) {
   if (!nombre) throw new SalaError('NOMBRE_REQUERIDO', 422, 'Escribe el nombre del contratante');
 
   const persona = await personaPorTelefono(telefono, nombre);
+  // El contrato del homenaje es el número de orden del ERP: llena el del prospecto
+  // solo si estaba vacío (spec 2026-12-01).
+  const orden = ordenServicioValida(h.contrato);
 
   const t = await sequelize.transaction();
   let prospId;
@@ -235,6 +240,15 @@ async function atender(homenajeId, user, body = {}) {
     });
     if (activo) {
       prospId = activo.prosp_id;
+      if (orden && !activo.prosp_orden_servicio) {
+        await SvProspecto.update({ prosp_orden_servicio: orden }, { where: { prosp_id: prospId }, transaction: t });
+        await registrarCambios({
+          entidad: 'prospecto', entidadId: prospId, usrId: user.usr_id, campos: ['prosp_orden_servicio'],
+          antes: { prosp_orden_servicio: activo.prosp_orden_servicio ?? null },
+          despues: { prosp_orden_servicio: orden },
+          transaction: t
+        });
+      }
     } else {
       const nuevo = await SvProspecto.create({
         prosp_area_id: cat.areaId,
@@ -242,7 +256,8 @@ async function atender(homenajeId, user, body = {}) {
         prosp_persona_id: persona.persona_id,
         prosp_asesor_id: user.usr_id,
         prosp_estado_id: cat.estadoInicialId,
-        prosp_fuente_id: cat.fuenteId
+        prosp_fuente_id: cat.fuenteId,
+        prosp_orden_servicio: orden
       }, { transaction: t });
       prospId = nuevo.prosp_id;
       creado = true;

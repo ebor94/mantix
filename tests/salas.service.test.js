@@ -6,7 +6,7 @@ jest.mock('../src/sv/models', () => ({
   SvFuente: { findOne: jest.fn() },
   SvEstado: { findOne: jest.fn() },
   SvResultado: { findOne: jest.fn() },
-  SvProspecto: { findOne: jest.fn(), findByPk: jest.fn(), create: jest.fn() },
+  SvProspecto: { findOne: jest.fn(), findByPk: jest.fn(), create: jest.fn(), update: jest.fn() },
   SvPersona: { findByPk: jest.fn() },
   SvUsuario: {},
   SvGestion: { findAll: jest.fn(), findOne: jest.fn() },
@@ -21,6 +21,7 @@ jest.mock('../src/sv/services/homenajesSala.repo', () => ({
 jest.mock('../src/sv/services/personas.service', () => ({ buscarPorTelefono: jest.fn(), crear: jest.fn() }));
 jest.mock('../src/sv/services/gestiones.service', () => ({ crear: jest.fn() }));
 jest.mock('../src/sv/services/datosServicio', () => ({ armar: jest.fn() }));
+jest.mock('../src/sv/services/cambiosDatos.service', () => ({ registrarCambios: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const M = require('../src/sv/models');
@@ -236,6 +237,7 @@ describe('atender', () => {
       }
     });
     expect(M.sequelize.transaction).not.toHaveBeenCalled();
+    expect(M.SvProspecto.update).not.toHaveBeenCalled();
   });
 
   test('cliente nuevo: crea persona, prospecto y vínculo', async () => {
@@ -252,7 +254,7 @@ describe('atender', () => {
     expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Marta Gomez', persona_telefono_principal: '3001234567' });
     expect(M.SvProspecto.create).toHaveBeenCalledWith({
       prosp_area_id: 1, prosp_grupo_id: 1, prosp_persona_id: 500, prosp_asesor_id: 7,
-      prosp_estado_id: 11, prosp_fuente_id: 40
+      prosp_estado_id: 11, prosp_fuente_id: 40, prosp_orden_servicio: 'C-9'
     }, { transaction: t });
     expect(M.SvSalaContratante.create).toHaveBeenCalledWith(
       { sc_homenaje_sala_id: 55, sc_prosp_id: 905, sc_usr_id: 7 }, { transaction: t });
@@ -418,6 +420,68 @@ describe('atender', () => {
     M.SvProspecto.findOne.mockRejectedValue(new Error('db caída'));
     await expect(salas.atender(55, ASESOR, {})).rejects.toThrow('db caída');
     expect(t.rollback).toHaveBeenCalled();
+  });
+
+  describe('número de orden del prospecto (spec 2026-12-01)', () => {
+    const { registrarCambios } = require('../src/sv/services/cambiosDatos.service');
+    const personas = require('../src/sv/services/personas.service');
+
+    test('prospecto activo sin número: copia el contrato del homenaje y lo registra', async () => {
+      personas.buscarPorTelefono.mockResolvedValue({ persona_id: 500 });
+      M.SvProspecto.findOne.mockResolvedValue({ prosp_id: 901, prosp_orden_servicio: null });
+      M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(901, 8));
+
+      await salas.atender(55, ASESOR, {});
+
+      expect(M.SvProspecto.update).toHaveBeenCalledWith(
+        { prosp_orden_servicio: 'C-9' }, { where: { prosp_id: 901 }, transaction: t });
+      expect(registrarCambios).toHaveBeenCalledWith({
+        entidad: 'prospecto', entidadId: 901, usrId: 7, campos: ['prosp_orden_servicio'],
+        antes: { prosp_orden_servicio: null }, despues: { prosp_orden_servicio: 'C-9' }, transaction: t
+      });
+      expect(t.commit).toHaveBeenCalled();
+    });
+
+    test('el contrato se copia sin espacios alrededor', async () => {
+      repo.obtener.mockResolvedValue(H(55, { contrato: ' 42662 ' }));
+      personas.buscarPorTelefono.mockResolvedValue({ persona_id: 500 });
+      M.SvProspecto.findOne.mockResolvedValue(null);
+      M.SvProspecto.create.mockResolvedValue({ prosp_id: 905 });
+      M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(905, 7));
+      await salas.atender(55, ASESOR, {});
+      expect(M.SvProspecto.create.mock.calls[0][0].prosp_orden_servicio).toBe('42662');
+    });
+
+    test('prospecto activo que ya tenía número: no lo cambia', async () => {
+      personas.buscarPorTelefono.mockResolvedValue({ persona_id: 500 });
+      M.SvProspecto.findOne.mockResolvedValue({ prosp_id: 901, prosp_orden_servicio: '41000' });
+      M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(901, 8));
+      await salas.atender(55, ASESOR, {});
+      expect(M.SvProspecto.update).not.toHaveBeenCalled();
+      expect(registrarCambios).not.toHaveBeenCalled();
+    });
+
+    test.each([[null], ['   '], ['C 9'], ['X'.repeat(21)]])(
+      'contrato %p en el homenaje: el prospecto nuevo queda sin número', async (contrato) => {
+        repo.obtener.mockResolvedValue(H(55, { contrato }));
+        personas.buscarPorTelefono.mockResolvedValue({ persona_id: 500 });
+        M.SvProspecto.findOne.mockResolvedValue(null);
+        M.SvProspecto.create.mockResolvedValue({ prosp_id: 905 });
+        M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(905, 7));
+        await salas.atender(55, ASESOR, {});
+        expect(M.SvProspecto.create.mock.calls[0][0].prosp_orden_servicio).toBeNull();
+      });
+
+    test.each([[null], ['   '], ['C 9'], ['X'.repeat(21)]])(
+      'contrato %p en el homenaje: el prospecto activo no se toca', async (contrato) => {
+        repo.obtener.mockResolvedValue(H(55, { contrato }));
+        personas.buscarPorTelefono.mockResolvedValue({ persona_id: 500 });
+        M.SvProspecto.findOne.mockResolvedValue({ prosp_id: 901, prosp_orden_servicio: null });
+        M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(901, 8));
+        await salas.atender(55, ASESOR, {});
+        expect(M.SvProspecto.update).not.toHaveBeenCalled();
+        expect(registrarCambios).not.toHaveBeenCalled();
+      });
   });
 
   test('el log lleva solo identificadores', async () => {
