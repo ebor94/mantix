@@ -3,8 +3,11 @@
 -- sv_crm_gestiones_firmas: una fila por gestión presencial de Prenecesidad,
 -- con la firma del cliente (PNG como data URL) como constancia de la visita
 -- y el nombre de quien firmó. Inmutable, como la gestión.
--- Idempotente. Debe correr ANTES de desplegar el backend que la lee: el
--- historial de gestiones la incluye y sin la tabla falla en todas las áreas.
+-- Idempotente. Debe correr ANTES de desplegar el backend que la usa: server.js
+-- ejecuta sequelize.sync({ alter: false }) al arrancar y, si la tabla no existe,
+-- Sequelize la crea por su cuenta con otra llave foránea (…_ibfk_1, ON DELETE
+-- CASCADE), sin el DEFAULT CURRENT_TIMESTAMP y sin el comentario; entonces esta
+-- migración ya no hace nada y la tabla queda distinta de la prevista.
 -- =====================================================================
 SET NAMES utf8mb4;
 
