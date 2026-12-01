@@ -18,7 +18,7 @@ const COLUMNAS_MOVIMIENTOS = [
   { header: 'Placa', key: 'placa', width: 10 },
   { header: 'Vehículo', key: 'vehiculo', width: 20 },
   { header: 'Empresa', key: 'empresa', width: 22 },
-  { header: 'Conductor', key: 'conductor', width: 26 },
+  { header: 'Conductores', key: 'conductor', width: 30 },
   { header: 'Motivo', key: 'motivo', width: 26 },
   { header: 'Opción', key: 'opcion', width: 22 },
   { header: 'Referencia', key: 'referencia', width: 22 },
@@ -49,7 +49,8 @@ function legible(f) {
     placa: f.placa,
     vehiculo: [f.vehiculo_marca, f.vehiculo_modelo].filter(Boolean).join(' ') || null,
     empresa: f.empresa,
-    conductor: f.conductor_nombre ? `${f.conductor_nombre}${f.conductor_otro ? ' (otro)' : ''}` : null,
+    conductor: [f.conductor_nombre ? `${f.conductor_nombre}${f.conductor_otro ? ' (otro)' : ''}` : null, f.conductores_adicionales]
+      .filter(Boolean).join(', ') || null,
     motivo: f.motivo_nombre,
     opcion: f.opcion || null,
     referencia: f.referencia_codigo || f.referencia_texto || null,

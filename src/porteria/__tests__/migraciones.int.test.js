@@ -9,7 +9,7 @@ test('las migraciones quedan registradas y un segundo intento no aplica nada', a
   const [filas] = await conn.query('SELECT nombre FROM por_migraciones ORDER BY nombre');
   expect(filas.map((f) => f.nombre)).toEqual([
     '001_esquema.sql', '002_seed_motivos.sql', '003_vista_movimientos.sql', '004_estado_provisional.sql', '005_siembra_y_otra_sede.sql', '006_sede_sembrada.sql', '007_admin_e_idempotencia.sql',
-    '008_traslado_seres_queridos.sql', '009_opciones_motivo.sql',
+    '008_traslado_seres_queridos.sql', '009_opciones_motivo.sql', '010_varios_conductores_asistencias.sql',
   ]);
   expect(await aplicarMigraciones(conn)).toEqual([]);
 });
@@ -46,6 +46,23 @@ test('009: los motivos existentes quedan sin opciones y la vista expone la opci�
      VALUES (902, 'SALIDA', 'PROPIO', 'OPC902', 'Juan', ?, 'Cremaci처n', '2026-10-30 08:00:00', 'guarda1')`, [motivo.id]);
   const [[fila]] = await conn.query("SELECT motivo_nombre, opcion FROM v_por_movimientos WHERE placa = 'OPC902'");
   expect(fila).toEqual({ motivo_nombre: 'Tanqueo', opcion: 'Cremaci처n' });
+});
+
+test('010: la vista junta los c처digos de varias asistencias y los conductores adicionales', async () => {
+  const [[motivo]] = await conn.query("SELECT id FROM por_motivos WHERE codigo = 'SERES_QUERIDOS'");
+  const snapshot = { tipo: 'ASISTENCIA', codigo: 'H360-1', asistencias: [{ id: 1, codigo: 'H360-1' }, { id: 2, codigo: 'H360-2' }] };
+  const adicionales = [{ conductor_usuario: 'lgomez', conductor_nombre: 'Luis G처mez' }, { conductor_usuario: null, conductor_nombre: 'Ana Ruiz' }];
+  await conn.query(
+    `INSERT INTO por_eventos (sede_id, sentido, tipo_vehiculo, placa, conductor_nombre, conductores_adicionales, motivo_id, asistencia_id,
+                              referencia_snapshot, registrado_at, registrado_por)
+     VALUES (902, 'SALIDA', 'PROPIO', 'VAR902', 'Juan', ?, ?, 1, ?, '2026-10-30 08:00:00', 'guarda1'),
+            (902, 'SALIDA', 'PROPIO', 'VAR903', 'Juan', NULL, ?, 1, ?, '2026-10-30 08:00:00', 'guarda1')`,
+    [JSON.stringify(adicionales), motivo.id, JSON.stringify(snapshot), motivo.id, JSON.stringify({ tipo: 'ASISTENCIA', codigo: 'H360-9' })]);
+  const [filas] = await conn.query("SELECT placa, referencia_codigo, conductores_adicionales FROM v_por_movimientos WHERE placa IN ('VAR902', 'VAR903') ORDER BY placa");
+  expect(filas).toEqual([
+    { placa: 'VAR902', referencia_codigo: 'H360-1, H360-2', conductores_adicionales: 'Luis G처mez, Ana Ruiz' },
+    { placa: 'VAR903', referencia_codigo: 'H360-9', conductores_adicionales: null },
+  ]);
 });
 
 test('el seed crea los 12 motivos con su configuraci처n', async () => {

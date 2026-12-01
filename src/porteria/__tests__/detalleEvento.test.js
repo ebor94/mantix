@@ -24,12 +24,16 @@ const MOTIVOS = {
 
 function resolutor({ listaCompleta = true } = {}) {
   const h360 = {
-    obtenerAsistenciaVigente: jest.fn(async (id) => (id === 10 ? { id: 10, codigo: 'H360-10', nombre_ser_querido: 'María', contrato: 'C-1', estado: 'NUEVO' } : null)),
+    obtenerAsistenciaVigente: jest.fn(async (id) => ({
+      10: { id: 10, codigo: 'H360-10', nombre_ser_querido: 'María', contrato: 'C-1', estado: 'NUEVO' },
+      12: { id: 12, codigo: 'H360-12', nombre_ser_querido: 'Pedro', contrato: 'C-2', estado: 'ASISTENCIA' },
+    }[id] || null)),
     obtenerAsistenciaEnTraslado: jest.fn(async (id) => (id === 30 ? { id: 30, codigo: 'H360-30', nombre_ser_querido: 'Luis', contrato: 'C-3', estado: 'SALA' } : null)),
     obtenerSede: jest.fn(async (id) => (id === 2 ? { id: 2, codigo: 'S2', nombre: 'Sede Norte', ciudad: 'Cúcuta' } : null)),
     obtenerExequiaVigente: jest.fn(async (id) => (id === 20 ? { id: 20, tipo: 'Misa', fecha: '2026-10-30', hora: '10:00', asistencia_codigo: 'H360-10', nombre_ser_querido: 'María' } : null)),
   };
-  const conductores = { buscar: jest.fn(async (u) => ({ conductor: u === 'jperez' ? { usuario: 'jperez', nombre: 'Juan Pérez' } : null, listaCompleta })) };
+  const LISTA_AD = { jperez: { usuario: 'jperez', nombre: 'Juan Pérez' }, lgomez: { usuario: 'lgomez', nombre: 'Luis Gómez' } };
+  const conductores = { buscar: jest.fn(async (u) => ({ conductor: LISTA_AD[u] || null, listaCompleta })) };
   const motivos = { obtener: jest.fn(async (id) => MOTIVOS[id] || null) };
   return { r: crearResolutorDetalle({ h360, conductores, motivos }), h360, conductores };
 }
@@ -55,6 +59,35 @@ describe('leerEntradaRegistro', () => {
     expect(errorSync(() => leerEntradaRegistro({ ...valida, destino_texto: 'x'.repeat(151) }))).toMatchObject({ statusCode: 400 });
     expect(errorSync(() => leerEntradaRegistro({ ...valida, destino_sede_id: 'x' }))).toMatchObject({ statusCode: 400 });
     expect(leerCambiosCorreccion({ destino_texto: 'Ocaña' })).toEqual({ destino_texto: 'Ocaña' });
+  });
+
+  test('asistencia_ids: lista de enteros sin repetir, de 1 a 10', () => {
+    expect(leerEntradaRegistro(valida).asistencia_ids).toBeNull()
+    expect(leerEntradaRegistro({ ...valida, asistencia_ids: [] }).asistencia_ids).toBeNull()
+    expect(leerEntradaRegistro({ ...valida, asistencia_ids: ['10', 12] }).asistencia_ids).toEqual([10, 12])
+    for (const [mala, message] of [
+      ['10', 'Valor inválido en asistencias'], [[10, 'x'], 'Valor inválido en asistencias'],
+      [[10, 10], 'Las asistencias se repiten'], [Array.from({ length: 11 }, (_, i) => i + 1), 'Máximo 10 asistencias'],
+    ]) {
+      expect(errorSync(() => leerEntradaRegistro({ ...valida, asistencia_ids: mala }))).toMatchObject({ statusCode: 400, message });
+    }
+    expect(leerCambiosCorreccion({ asistencia_ids: [10, 12] })).toEqual({ asistencia_ids: [10, 12] });
+  });
+
+  test('conductores_adicionales: lista de hasta 3 con textos recortados', () => {
+    expect(leerEntradaRegistro(valida).conductores_adicionales).toEqual([]);
+    expect(leerEntradaRegistro({ ...valida, conductores_adicionales: [{ conductor_usuario: ' lgomez ', conductor_nombre: ' Luis ' }, { conductor_otro: true, conductor_nombre: 'Ana', conductor_documento: '9' }] })
+      .conductores_adicionales).toEqual([
+      { conductor_usuario: 'lgomez', conductor_nombre: 'Luis', conductor_documento: null, conductor_otro: false },
+      { conductor_usuario: null, conductor_nombre: 'Ana', conductor_documento: '9', conductor_otro: true },
+    ]);
+    for (const [mala, message] of [
+      [{ a: 1 }, 'Valor inválido en conductores'], [['x'], 'Valor inválido en conductores'],
+      [Array.from({ length: 4 }, () => ({ conductor_nombre: 'X' })), 'Máximo 4 conductores'],
+    ]) {
+      expect(errorSync(() => leerEntradaRegistro({ ...valida, conductores_adicionales: mala }))).toMatchObject({ statusCode: 400, message });
+    }
+    expect(leerCambiosCorreccion({ conductores_adicionales: [] })).toEqual({ conductores_adicionales: [] });
   });
 
   test('opción: texto recortado y corregible', () => {
@@ -119,7 +152,7 @@ describe('resolver', () => {
       columnas: {
         motivo_id: 1, asistencia_id: null, exequia_id: null, referencia_texto: null, referencia_snapshot: null,
         conductor_usuario: 'jperez', conductor_nombre: 'Juan Pérez', conductor_documento: null, conductor_otro: false,
-        empresa: null, kilometraje: 100, observaciones: 'ok', opcion: null,
+        empresa: null, conductores_adicionales: null, kilometraje: 100, observaciones: 'ok', opcion: null,
       },
     });
   });
@@ -160,6 +193,66 @@ describe('resolver', () => {
     expect(columnas).toMatchObject({
       asistencia_id: 10, exequia_id: null, referencia_texto: null,
       referencia_snapshot: { tipo: 'ASISTENCIA', codigo: 'H360-10', nombre_ser_querido: 'María', contrato: 'C-1' },
+    });
+  });
+
+  test('asistencia: varias en un registro; la primera queda en asistencia_id', async () => {
+    const { r } = resolutor();
+    const { columnas } = await r.resolver(propio({ motivo_id: 2, asistencia_ids: [12, 10] }));
+    expect(columnas).toMatchObject({
+      asistencia_id: 12,
+      referencia_snapshot: {
+        tipo: 'ASISTENCIA', codigo: 'H360-12', nombre_ser_querido: 'Pedro', contrato: 'C-2',
+        asistencias: [
+          { id: 12, codigo: 'H360-12', nombre_ser_querido: 'Pedro', contrato: 'C-2' },
+          { id: 10, codigo: 'H360-10', nombre_ser_querido: 'María', contrato: 'C-1' },
+        ],
+      },
+    });
+    expect(await errorDe(() => r.resolver(propio({ motivo_id: 2, asistencia_ids: [10, 11] })))).toMatchObject({
+      statusCode: 422, message: 'La asistencia no existe o ya no está activa',
+    });
+    const una = await r.resolver(propio({ motivo_id: 2, asistencia_ids: [10] }));
+    expect(una.columnas.referencia_snapshot).not.toHaveProperty('asistencias');
+  });
+
+  test('solo los motivos de asistencia admiten varias', async () => {
+    const { r } = resolutor();
+    expect(await errorDe(() => r.resolver(propio({ motivo_id: 6, asistencia_ids: [30, 31], destino_sede_id: 2 })))).toMatchObject({
+      statusCode: 422, message: 'Este motivo admite una sola asistencia',
+    });
+    const { columnas } = await r.resolver(propio({ motivo_id: 6, asistencia_ids: [30], destino_sede_id: 2 }));
+    expect(columnas.asistencia_id).toBe(30);
+  });
+
+  test('conductores adicionales: se validan como el principal y no se repiten', async () => {
+    const { r } = resolutor();
+    const { columnas } = await r.resolver(propio({ conductores_adicionales: [
+      { conductor_usuario: 'lgomez', conductor_nombre: 'X', conductor_otro: false },
+      { conductor_usuario: null, conductor_nombre: 'Ana Ruiz', conductor_documento: '9', conductor_otro: true },
+    ] }));
+    expect(columnas.conductores_adicionales).toEqual([
+      { conductor_usuario: 'lgomez', conductor_nombre: 'Luis Gómez', conductor_documento: null, conductor_otro: false },
+      { conductor_usuario: null, conductor_nombre: 'Ana Ruiz', conductor_documento: '9', conductor_otro: true },
+    ]);
+    expect(await errorDe(() => r.resolver(propio({ conductores_adicionales: [{ conductor_usuario: 'jperez' }] })))).toMatchObject({
+      statusCode: 422, message: 'Un conductor está repetido',
+    });
+    expect(await errorDe(() => r.resolver(propio({ conductores_adicionales: [{ conductor_otro: true }] })))).toMatchObject({
+      statusCode: 422, message: 'Escribe el nombre del conductor',
+    });
+  });
+
+  test('conductores adicionales de un proveedor: nombre y documento, con la empresa del registro', async () => {
+    const { r } = resolutor();
+    const proveedor = (extra) => ({ tipo: 'PROVEEDOR', sentido: 'INGRESO', datos: {
+      motivo_id: 4, referencia_texto: 'x', empresa: 'Flores', conductor_nombre: 'Luis', conductor_documento: '1', ...extra,
+    } });
+    const { columnas } = await r.resolver(proveedor({ conductores_adicionales: [{ conductor_nombre: 'Ana', conductor_documento: '2' }] }));
+    expect(columnas.conductores_adicionales).toEqual([{ conductor_usuario: null, conductor_nombre: 'Ana', conductor_documento: '2', conductor_otro: false }]);
+    expect(await errorDe(() => r.resolver(proveedor({ conductores_adicionales: [{ conductor_nombre: 'Ana' }] })))).toMatchObject({ statusCode: 422 });
+    expect(await errorDe(() => r.resolver(proveedor({ conductores_adicionales: [{ conductor_nombre: 'Otro', conductor_documento: '1' }] })))).toMatchObject({
+      message: 'Un conductor está repetido',
     });
   });
 
@@ -253,9 +346,10 @@ describe('resolver', () => {
     const datos = {
       motivo_id: 2, asistencia_id: 11, exequia_id: null, referencia_texto: null, referencia_snapshot: { codigo: 'VIEJA' },
       conductor_usuario: 'retirado', conductor_nombre: 'Retirado', conductor_documento: null, conductor_otro: false, empresa: null,
-      kilometraje: 7, observaciones: null, opcion: 'Vieja',
+      kilometraje: 7, observaciones: null, opcion: 'Vieja', conductores_adicionales: [{ conductor_usuario: 'viejo', conductor_nombre: 'Viejo', conductor_documento: null, conductor_otro: false }],
     };
     const { columnas } = await r.resolver({ tipo: 'PROPIO', sentido: 'SALIDA', datos, conservar: { referencia: true, conductor: true } });
+    expect(columnas.conductores_adicionales).toEqual([{ conductor_usuario: 'viejo', conductor_nombre: 'Viejo', conductor_documento: null, conductor_otro: false }]);
     expect(columnas).toMatchObject({ opcion: 'Vieja', asistencia_id: 11, referencia_snapshot: { codigo: 'VIEJA' }, conductor_usuario: 'retirado', kilometraje: 7 });
     expect(h360.obtenerAsistenciaVigente).not.toHaveBeenCalled();
     expect(conductores.buscar).not.toHaveBeenCalled();

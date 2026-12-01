@@ -5,7 +5,7 @@ const { escribirMovimientosXlsx } = require('../services/movimientosXlsx');
 
 const fila = (cambios = {}) => ({
   id: 1, fecha: '2026-10-20 09:30', sede_nombre: 'Norte', sentido: 'INGRESO', tipo_vehiculo: 'PROPIO', placa: 'ABC123',
-  vehiculo_marca: 'Ford', vehiculo_modelo: 'Transit', empresa: null, conductor_nombre: 'Juan', conductor_otro: false,
+  vehiculo_marca: 'Ford', vehiculo_modelo: 'Transit', empresa: null, conductor_nombre: 'Juan', conductor_otro: false, conductores_adicionales: null,
   motivo_nombre: 'Tanqueo', opcion: null, referencia_codigo: null, referencia_texto: null, destino: null, kilometraje: 1042, duracion_min: 90, km_recorridos: 42,
   inconsistente: false, inconsistencia_tipo: null, observaciones: null, registrado_por: 'guarda1', ...cambios,
 });
@@ -26,7 +26,7 @@ test('hoja Movimientos con encabezados y valores legibles', async () => {
   expect(libro.worksheets.map((h) => h.name)).toEqual(['Movimientos', 'Inconsistencias']);
   const hoja = libro.getWorksheet('Movimientos');
   expect(valores(hoja, 1)).toEqual([
-    'Fecha', 'Sede', 'Sentido', 'Tipo', 'Placa', 'Vehículo', 'Empresa', 'Conductor', 'Motivo', 'Opción', 'Referencia', 'Destino',
+    'Fecha', 'Sede', 'Sentido', 'Tipo', 'Placa', 'Vehículo', 'Empresa', 'Conductores', 'Motivo', 'Opción', 'Referencia', 'Destino',
     'Kilometraje', 'Duración del viaje (min)', 'Km recorridos', 'Inconsistente', 'Observaciones', 'Registrado por',
   ]);
   expect(hoja.getRow(2).getCell(1).value).toBe('2026-10-20 09:30');
@@ -45,6 +45,11 @@ test('el traslado muestra su destino', async () => {
   const hoja = libro.getWorksheet('Movimientos');
   expect(hoja.getRow(2).getCell(11).value).toBe('H360-30');
   expect(hoja.getRow(2).getCell(12).value).toBe('Sede Norte');
+});
+
+test('los conductores adicionales van después del principal', async () => {
+  const libro = await generar([fila({ conductor_otro: true, conductores_adicionales: 'Luis Gómez, Ana Ruiz' })]);
+  expect(libro.getWorksheet('Movimientos').getRow(2).getCell(8).value).toBe('Juan (otro), Luis Gómez, Ana Ruiz');
 });
 
 test('la opción del motivo va en su columna', async () => {

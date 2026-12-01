@@ -7,8 +7,10 @@ const { aplica } = require('../repositorios/motivos');
 
 const SENTIDOS = ['INGRESO', 'SALIDA'];
 const TIPOS = ['PROPIO', 'PROVEEDOR_ASISTENCIA', 'PROVEEDOR'];
-const CAMPOS_REFERENCIA = ['motivo_id', 'asistencia_id', 'exequia_id', 'referencia_texto', 'destino_sede_id', 'destino_texto', 'opcion'];
-const CAMPOS_CONDUCTOR = ['conductor_usuario', 'conductor_nombre', 'conductor_documento', 'conductor_otro', 'empresa'];
+const CAMPOS_REFERENCIA = ['motivo_id', 'asistencia_id', 'asistencia_ids', 'exequia_id', 'referencia_texto', 'destino_sede_id', 'destino_texto', 'opcion'];
+const CAMPOS_CONDUCTOR = ['conductor_usuario', 'conductor_nombre', 'conductor_documento', 'conductor_otro', 'empresa', 'conductores_adicionales'];
+const MAX_ASISTENCIAS = 10;
+const MAX_CONDUCTORES = 4; // el principal y hasta 3 adicionales
 const CAMPOS_CORREGIBLES = [...CAMPOS_REFERENCIA, ...CAMPOS_CONDUCTOR, 'kilometraje', 'observaciones'];
 
 const formato = (message) => new PorteriaError(400, 'VALIDACION', message);
@@ -38,12 +40,38 @@ function entero(valor, campo, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
   return n;
 }
 
+/** Ids de asistencias (los motivos de asistencia admiten varias en un mismo vehículo). Vacía → null. */
+function listaAsistencias(valor) {
+  if (valor === undefined || valor === null) return null;
+  if (!Array.isArray(valor)) throw formato('Valor inválido en asistencias');
+  const ids = valor.map((v) => entero(v, 'asistencias'));
+  if (ids.some((id) => id === null)) throw formato('Valor inválido en asistencias');
+  if (ids.length === 0) return null;
+  if (ids.length > MAX_ASISTENCIAS) throw formato(`Máximo ${MAX_ASISTENCIAS} asistencias`);
+  if (new Set(ids).size !== ids.length) throw formato('Las asistencias se repiten');
+  return ids;
+}
+
+/** Conductores que van con el principal en el mismo vehículo. */
+function listaConductores(valor) {
+  if (valor === undefined || valor === null) return [];
+  if (!Array.isArray(valor) || valor.some((c) => !c || typeof c !== 'object' || Array.isArray(c))) throw formato('Valor inválido en conductores');
+  if (valor.length > MAX_CONDUCTORES - 1) throw formato(`Máximo ${MAX_CONDUCTORES} conductores`);
+  return valor.map((c) => ({
+    conductor_usuario: texto(c.conductor_usuario, 100, 'conductor'),
+    conductor_nombre: texto(c.conductor_nombre, 150, 'nombre del conductor'),
+    conductor_documento: texto(c.conductor_documento, 30, 'documento del conductor'),
+    conductor_otro: booleano(c.conductor_otro),
+  }));
+}
+
 const booleano = (v) => v === true || v === 'true' || v === 1 || v === '1';
 
 function leerDetalle(body) {
   return {
     motivo_id: entero(body.motivo_id, 'motivo'),
     asistencia_id: entero(body.asistencia_id, 'asistencia'),
+    asistencia_ids: listaAsistencias(body.asistencia_ids),
     exequia_id: entero(body.exequia_id, 'exequia'),
     referencia_texto: texto(body.referencia_texto, 255, 'referencia'),
     destino_sede_id: entero(body.destino_sede_id, 'sede de destino'),
@@ -54,6 +82,7 @@ function leerDetalle(body) {
     conductor_documento: texto(body.conductor_documento, 30, 'documento del conductor'),
     conductor_otro: booleano(body.conductor_otro),
     empresa: texto(body.empresa, 150, 'empresa'),
+    conductores_adicionales: listaConductores(body.conductores_adicionales),
     kilometraje: entero(body.kilometraje, 'kilometraje', { min: 0, max: 5000000 }),
     observaciones: texto(body.observaciones, 500, 'observaciones'),
   };
@@ -102,19 +131,33 @@ function leerCambiosCorreccion(body) {
 function crearResolutorDetalle({ h360, conductores, motivos }) {
   const SIN_REFERENCIA = { asistencia_id: null, exequia_id: null, referencia_texto: null, referencia_snapshot: null };
 
-  async function resolverReferencia(motivo, datos) {
+  const fotoAsistencia = (a) => ({ codigo: a.codigo, nombre_ser_querido: a.nombre_ser_querido, contrato: a.contrato });
+
+  async function resolverReferencia(motivo, entrada) {
+    // asistencia_ids (varias) tiene prioridad sobre asistencia_id; solo los motivos de asistencia admiten más de una.
+    const ids = entrada.asistencia_ids && entrada.asistencia_ids.length ? entrada.asistencia_ids : entrada.asistencia_id ? [entrada.asistencia_id] : [];
+    if (motivo.tipo_referencia === 'TRASLADO' && ids.length > 1) throw regla('Este motivo admite una sola asistencia');
+    const datos = { ...entrada, asistencia_id: ids[0] ?? null };
     switch (motivo.tipo_referencia) {
       case 'ASISTENCIA': {
-        if (!datos.asistencia_id) {
+        if (ids.length === 0) {
           if (motivo.referencia_obligatoria) throw regla('Selecciona la asistencia');
           return SIN_REFERENCIA;
         }
-        const a = await h360.obtenerAsistenciaVigente(datos.asistencia_id);
-        if (!a) throw regla('La asistencia no existe o ya no está activa');
+        const asistencias = [];
+        for (const id of ids) {
+          const a = await h360.obtenerAsistenciaVigente(id);
+          if (!a) throw regla('La asistencia no existe o ya no está activa');
+          asistencias.push(a);
+        }
+        const [primera] = asistencias;
         return {
           ...SIN_REFERENCIA,
-          asistencia_id: a.id,
-          referencia_snapshot: { tipo: 'ASISTENCIA', codigo: a.codigo, nombre_ser_querido: a.nombre_ser_querido, contrato: a.contrato },
+          asistencia_id: primera.id,
+          referencia_snapshot: {
+            tipo: 'ASISTENCIA', ...fotoAsistencia(primera),
+            ...(asistencias.length > 1 ? { asistencias: asistencias.map((a) => ({ id: a.id, ...fotoAsistencia(a) })) } : {}),
+          },
         };
       }
       case 'EXEQUIA': {
@@ -204,6 +247,24 @@ function crearResolutorDetalle({ h360, conductores, motivos }) {
     return { conductor_usuario: datos.conductor_usuario, conductor_nombre: datos.conductor_nombre, conductor_documento: null, conductor_otro: false, empresa: null };
   }
 
+  const claveConductor = (c) => (c.conductor_usuario ? `u:${c.conductor_usuario}`
+    : c.conductor_documento ? `d:${c.conductor_documento}` : `n:${String(c.conductor_nombre).toLocaleLowerCase('es')}`);
+
+  /** Los que van con el principal: cada uno se valida como él; ninguno se repite. Sin adicionales → null. */
+  async function resolverAdicionales(tipo, principal, adicionales) {
+    if (!adicionales || adicionales.length === 0) return null;
+    const vistos = new Set([claveConductor(principal)]);
+    const resueltos = [];
+    for (const c of adicionales) {
+      const r = await resolverConductor(tipo, { ...c, empresa: principal.empresa });
+      const clave = claveConductor(r);
+      if (vistos.has(clave)) throw regla('Un conductor está repetido');
+      vistos.add(clave);
+      resueltos.push({ conductor_usuario: r.conductor_usuario, conductor_nombre: r.conductor_nombre, conductor_documento: r.conductor_documento, conductor_otro: r.conductor_otro });
+    }
+    return resueltos;
+  }
+
   const copiar = (datos, campos) => Object.fromEntries(campos.map((c) => [c, datos[c] ?? null]));
 
   /**
@@ -219,9 +280,13 @@ function crearResolutorDetalle({ h360, conductores, motivos }) {
     const referencia = conservar.referencia
       ? copiar(datos, ['asistencia_id', 'exequia_id', 'referencia_texto', 'referencia_snapshot', 'opcion'])
       : { ...await resolverReferencia(motivo, datos), opcion: resolverOpcion(motivo, datos) };
-    const conductor = conservar.conductor
-      ? { ...copiar(datos, CAMPOS_CONDUCTOR), conductor_otro: Boolean(datos.conductor_otro) }
-      : await resolverConductor(tipo, datos);
+    let conductor;
+    if (conservar.conductor) {
+      conductor = { ...copiar(datos, CAMPOS_CONDUCTOR), conductor_otro: Boolean(datos.conductor_otro) };
+    } else {
+      const principal = await resolverConductor(tipo, datos);
+      conductor = { ...principal, conductores_adicionales: await resolverAdicionales(tipo, principal, datos.conductores_adicionales) };
+    }
     return {
       motivo: { id: motivo.id, codigo: motivo.codigo, nombre: motivo.nombre },
       columnas: {

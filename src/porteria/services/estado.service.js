@@ -27,13 +27,16 @@ function crearServicioEstado({ bd, h360, vehiculosExternos }) {
         propuesta = {
           motivo: s.motivo, asistencia_id: s.asistencia_id, exequia_id: s.exequia_id, referencia_texto: s.referencia_texto,
           referencia: s.referencia, conductor_usuario: s.conductor_usuario, conductor_nombre: s.conductor_nombre, conductor_otro: s.conductor_otro,
+          conductores_adicionales: s.conductores_adicionales,
         };
       }
     }
 
     if (tipoVehiculo && tipoVehiculo !== 'PROPIO' && estado && estado.dentro === 1 && estado.ultimo_evento_id) {
       const u = await repoEventos.obtener(bd.obtener(), estado.ultimo_evento_id);
-      if (u) propuesta = { motivo: u.motivo, empresa: u.empresa, conductor_nombre: u.conductor_nombre, conductor_documento: u.conductor_documento };
+      if (u) propuesta = { motivo: u.motivo, empresa: u.empresa, conductor_nombre: u.conductor_nombre, conductor_documento: u.conductor_documento,
+        conductores_adicionales: u.conductores_adicionales,
+      };
     }
 
     return {

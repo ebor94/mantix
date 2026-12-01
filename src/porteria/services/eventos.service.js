@@ -156,9 +156,12 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
 
   /** Lo que se corrige de un evento, tal como está guardado. */
   const datosDe = (e) => ({
-    motivo_id: e.motivo_id, asistencia_id: e.asistencia_id, exequia_id: e.exequia_id, referencia_texto: e.referencia_texto,
+    motivo_id: e.motivo_id, asistencia_id: e.asistencia_id,
+    asistencia_ids: e.referencia && Array.isArray(e.referencia.asistencias) ? e.referencia.asistencias.map((a) => a.id) : null,
+    exequia_id: e.exequia_id, referencia_texto: e.referencia_texto,
     referencia_snapshot: e.referencia, ...destinoDe(e.referencia), opcion: e.opcion, conductor_usuario: e.conductor_usuario, conductor_nombre: e.conductor_nombre,
     conductor_documento: e.conductor_documento, conductor_otro: e.conductor_otro, empresa: e.empresa,
+    conductores_adicionales: e.conductores_adicionales && e.conductores_adicionales.length ? e.conductores_adicionales : null,
     kilometraje: e.kilometraje, observaciones: e.observaciones,
   });
 
@@ -169,6 +172,8 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
     // Si cambia algún dato del conductor, los del conductor salen solo de `cambios`: nada se hereda del anterior.
     const base = datosDe(actual);
     if (cambia(CAMPOS_CONDUCTOR)) for (const c of CAMPOS_CONDUCTOR) base[c] = null;
+    // Una referencia nueva con una sola asistencia (asistencia_id) reemplaza la lista guardada.
+    if (cambia(CAMPOS_REFERENCIA) && !('asistencia_ids' in cambios)) base.asistencia_ids = null;
     const { columnas } = await resolutor.resolver({
       tipo: actual.tipo_vehiculo,
       sentido: actual.sentido,
