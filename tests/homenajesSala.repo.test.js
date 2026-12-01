@@ -70,4 +70,14 @@ describe('homenajesSala.repo', () => {
     expect(repo.estaEnCurso({ estado: 'FINALIZADO' })).toBe(false);
     expect(repo.estaEnCurso(null)).toBe(false);
   });
+
+  test('asistenciasConContrato devuelve los ids de las asistencias con ese contrato', async () => {
+    sequelize.query.mockResolvedValue([{ id: 550 }, { id: 551 }]);
+    expect(await repo.asistenciasConContrato('42662')).toEqual([550, 551]);
+    const [sql, opts] = sequelize.query.mock.calls[0];
+    expect(sql).toMatch(/SELECT a\.id FROM asistencias a WHERE a\.contrato = :contrato/);
+    expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
+    expect(opts.replacements).toEqual({ contrato: '42662' });
+    expect(opts.type).toBe('SELECT');
+  });
 });

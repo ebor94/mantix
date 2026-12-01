@@ -55,8 +55,18 @@ async function exequiasDe(asistenciaIds) {
   );
 }
 
+// Ids de las asistencias de Homenajes360 con ese contrato (el número de la
+// orden del ERP), para las exequias de la ficha del prospecto (spec 2026-12-01).
+async function asistenciasConContrato(contrato) {
+  const filas = await sequelize.query(
+    'SELECT a.id FROM asistencias a WHERE a.contrato = :contrato ORDER BY a.id',
+    { replacements: { contrato }, type: QueryTypes.SELECT }
+  );
+  return filas.map((f) => f.id);
+}
+
 function estaEnCurso(fila) {
   return !!fila && fila.estado !== ESTADO_FINALIZADO;
 }
 
-module.exports = { listarEnCurso, obtener, exequiasDe, estaEnCurso };
+module.exports = { listarEnCurso, obtener, exequiasDe, asistenciasConContrato, estaEnCurso };

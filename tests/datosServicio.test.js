@@ -1,4 +1,4 @@
-jest.mock('../src/sv/services/homenajesSala.repo', () => ({ exequiasDe: jest.fn() }));
+jest.mock('../src/sv/services/homenajesSala.repo', () => ({ exequiasDe: jest.fn(), asistenciasConContrato: jest.fn() }));
 jest.mock('../src/h360/services/karingsoft.service', () => ({
   ...jest.requireActual('../src/h360/services/karingsoft.service'),
   configurado: jest.fn(),
@@ -29,6 +29,7 @@ beforeEach(() => {
   ks.configurado.mockReturnValue(true);
   ks.resumenServicios.mockResolvedValue({});
   repo.exequiasDe.mockResolvedValue([]);
+  repo.asistenciasConContrato.mockResolvedValue([]);
 });
 
 describe('datosServicio.armar', () => {
@@ -175,5 +176,106 @@ describe('datosServicio.armar', () => {
         process.off('unhandledRejection', sinAtender);
       }
     });
+  });
+});
+
+describe('datosServicio.deContrato', () => {
+  const CONTRATANTE = { nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' };
+
+  test('orden conocida: datos del ERP, contratante y encontrada', async () => {
+    ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ contratante: CONTRATANTE }) });
+    const r = await datosServicio.deContrato('42662');
+    expect(ks.resumenServicios).toHaveBeenCalledWith(['42662'], { conContratante: true });
+    expect(r).toEqual({
+      erp_error: null,
+      encontrada: true,
+      contratante: CONTRATANTE,
+      servicio: {
+        tipo_servicio: 'PLAN EXEQUIAL', convenio: 'COOMEVA',
+        destino_final: { tipo: 'Inhumación', lugar: 'JARDINES LOS OLIVOS' },
+        observaciones: 'Llegan a las 3', exequias: []
+      }
+    });
+  });
+
+  test('las exequias de H360 son las de las asistencias con ese contrato y van primero', async () => {
+    repo.asistenciasConContrato.mockResolvedValue([550, 551]);
+    repo.exequiasDe.mockResolvedValue([EXQ()]);
+    ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ exequia: { fecha: '2026-12-04', hora: '9:00 AM', lugar: 'OTRA' } }) });
+    const r = await datosServicio.deContrato('42662');
+    expect(repo.asistenciasConContrato).toHaveBeenCalledWith('42662');
+    expect(repo.exequiasDe).toHaveBeenCalledWith([550, 551]);
+    expect(r.servicio.exequias).toEqual([
+      { origen: 'H360', tipo: 'Exequia', fecha: '2026-12-04', hora: '2:30 PM', lugar: 'Parroquia San José' }
+    ]);
+  });
+
+  test('sin exequias en H360 usa la del ERP', async () => {
+    ks.resumenServicios.mockResolvedValue({
+      42662: ORDEN({ exequia: { fecha: '2026-12-04', hora: '2:30 PM', lugar: 'PARROQUIA SAN JOSE' } })
+    });
+    const r = await datosServicio.deContrato('42662');
+    expect(r.servicio.exequias).toEqual([
+      { origen: 'ERP', tipo: 'Exequia', fecha: '2026-12-04', hora: '2:30 PM', lugar: 'PARROQUIA SAN JOSE' }
+    ]);
+  });
+
+  test('orden que el ERP no conoce: encontrada false, sin contratante, y las exequias de H360 igual', async () => {
+    repo.asistenciasConContrato.mockResolvedValue([550]);
+    repo.exequiasDe.mockResolvedValue([EXQ()]);
+    const r = await datosServicio.deContrato('42662');
+    expect(r.erp_error).toBeNull();
+    expect(r.encontrada).toBe(false);
+    expect(r.contratante).toBeNull();
+    expect(r.servicio.convenio).toBeNull();
+    expect(r.servicio.exequias).toHaveLength(1);
+  });
+
+  test('si el ERP falla: erp_error, encontrada null y el log con la etiqueta de la ficha', async () => {
+    ks.resumenServicios.mockRejectedValue(new Error('Failed to connect to x:1433 in 15000ms'));
+    repo.asistenciasConContrato.mockResolvedValue([550]);
+    repo.exequiasDe.mockResolvedValue([EXQ()]);
+    const r = await datosServicio.deContrato('42662');
+    expect(r.erp_error).toBe(ERP_ERROR);
+    expect(r.encontrada).toBeNull();
+    expect(r.contratante).toBeNull();
+    expect(r.servicio.exequias[0].origen).toBe('H360');
+    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/^\[PROSPECTO_ORDEN\] no se pudieron leer los datos del ERP: /));
+  });
+
+  test('con el ERP sin configurar: erp_error y encontrada null', async () => {
+    ks.configurado.mockReturnValue(false);
+    const r = await datosServicio.deContrato('42662');
+    expect(r).toMatchObject({ erp_error: ERP_ERROR, encontrada: null, contratante: null });
+    expect(ks.resumenServicios).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/^\[PROSPECTO_ORDEN\] el ERP no está configurado/));
+  });
+
+  test('el log lleva solo el tamaño y los ms, nunca el contratante', async () => {
+    ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ contratante: CONTRATANTE }) });
+    await datosServicio.deContrato('42662');
+    expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^\[PROSPECTO_ORDEN\] erp n=1 ms=\d+$/));
+    const todo = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
+    expect(todo).not.toMatch(/MARTA|3001234567/);
+  });
+
+  test('si falla la lectura de asistencias de H360, el error sube', async () => {
+    repo.asistenciasConContrato.mockRejectedValue(new Error('db caída'));
+    await expect(datosServicio.deContrato('42662')).rejects.toThrow('db caída');
+  });
+
+  test('si el ERP no responde en 10 s: erp_error y encontrada null', async () => {
+    jest.useFakeTimers();
+    try {
+      ks.resumenServicios.mockReturnValue(new Promise(() => {}));
+      const pendiente = datosServicio.deContrato('42662');
+      await jest.advanceTimersByTimeAsync(10000);
+      const r = await pendiente;
+      expect(r.erp_error).toBe(ERP_ERROR);
+      expect(r.encontrada).toBeNull();
+      expect(logger.error).toHaveBeenCalledWith('[PROSPECTO_ORDEN] el ERP no respondió en 10 s');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

@@ -1,9 +1,10 @@
 /**
  * sv/services/datosServicio.js
- * Datos del servicio de cada homenaje en sala para la pantalla de salas de
- * Prenecesidad (spec 2026-11-30): plan, exequias, destino final y
+ * Datos del servicio de una orden: plan, exequias, destino final y
  * observaciones. Junta las exequias de Homenajes360 (misma base) con la orden
- * del ERP Karingsoft. Solo lee.
+ * del ERP Karingsoft. Solo lee. Lo usan:
+ *   - la pantalla de salas de Prenecesidad: armar (spec 2026-11-30);
+ *   - la ficha del prospecto con número de orden: deContrato (spec 2026-12-01).
  *
  * Si el ERP no responde, la pantalla igual sirve: erp_error lo avisa y las
  * exequias de H360 se entregan. Un error de la base propia sí sube.
@@ -21,6 +22,17 @@ const TIEMPO_ERP_MS = 10000;
 const TOPE = Symbol('tope');
 const TIPO_EXEQUIA = { EXEQUIA: 'Exequia', CEREMONIA: 'Ceremonia' };
 
+// Cómo lee el ERP cada pantalla. Salas pide el resumen de siempre; la ficha del
+// prospecto pide además el contratante de la orden. La etiqueta va en los logs.
+const LECTURA_SALAS = {
+  etiqueta: '[SALA_SERVICIOS]',
+  leer: (contratos) => karingsoft.resumenServicios(contratos)
+};
+const LECTURA_PROSPECTO = {
+  etiqueta: '[PROSPECTO_ORDEN]',
+  leer: (contratos) => karingsoft.resumenServicios(contratos, { conContratante: true })
+};
+
 function textoONull(valor) {
   const t = String(valor ?? '').trim();
   return t || null;
@@ -36,15 +48,15 @@ function exequiaH360(e) {
   };
 }
 
-async function leerErp(contratos) {
+async function leerErp(contratos, { etiqueta, leer }) {
   if (!contratos.length) return { resumen: {}, error: null };
   if (!karingsoft.configurado()) {
-    logger.warn('[SALA_SERVICIOS] el ERP no está configurado (KS_HOST, KS_DATABASE, KS_USER)');
+    logger.warn(`${etiqueta} el ERP no está configurado (KS_HOST, KS_DATABASE, KS_USER)`);
     return { resumen: {}, error: ERP_ERROR };
   }
   const inicio = Date.now();
   let temporizador;
-  const lectura = karingsoft.resumenServicios(contratos);
+  const lectura = leer(contratos);
   lectura.catch(() => {}); // si pierde la carrera y luego falla, no queda sin atender
   const tope = new Promise((resolve) => {
     temporizador = setTimeout(() => resolve(TOPE), TIEMPO_ERP_MS);
@@ -52,23 +64,36 @@ async function leerErp(contratos) {
   try {
     const resumen = await Promise.race([lectura, tope]);
     if (resumen === TOPE) {
-      logger.error('[SALA_SERVICIOS] el ERP no respondió en ' + TIEMPO_ERP_MS / 1000 + ' s');
+      logger.error(`${etiqueta} el ERP no respondió en ${TIEMPO_ERP_MS / 1000} s`);
       return { resumen: {}, error: ERP_ERROR };
     }
-    logger.info('[SALA_SERVICIOS] erp n=' + contratos.length + ' ms=' + (Date.now() - inicio));
+    logger.info(`${etiqueta} erp n=${contratos.length} ms=${Date.now() - inicio}`);
     return { resumen, error: null };
   } catch (err) {
-    logger.error('[SALA_SERVICIOS] no se pudieron leer los datos del ERP: ' + err.message);
+    logger.error(`${etiqueta} no se pudieron leer los datos del ERP: ${err.message}`);
     return { resumen: {}, error: ERP_ERROR };
   } finally {
     clearTimeout(temporizador);
   }
 }
 
+// Los datos del servicio de una orden: los del ERP, y las exequias de H360 o,
+// si H360 no tiene ninguna, la exequia del ERP.
+function servicioDe(orden, propias) {
+  const delErp = orden?.exequia ? [{ origen: 'ERP', tipo: 'Exequia', ...orden.exequia }] : [];
+  return {
+    tipo_servicio: orden?.tipo_servicio ?? null,
+    convenio: orden?.convenio ?? null,
+    destino_final: orden?.destino_final ?? null,
+    observaciones: orden?.observaciones ?? null,
+    exequias: propias.length ? propias : delErp
+  };
+}
+
 async function armar(homenajes) {
   const asistencias = [...new Set(homenajes.map((h) => h.asistencia_id).filter((id) => id != null))];
   const contratos = [...new Set(homenajes.map((h) => textoONull(h.contrato)).filter(Boolean))];
-  const [exequias, erp] = await Promise.all([repo.exequiasDe(asistencias), leerErp(contratos)]);
+  const [exequias, erp] = await Promise.all([repo.exequiasDe(asistencias), leerErp(contratos, LECTURA_SALAS)]);
 
   const exequiasPor = new Map();
   for (const e of exequias) {
@@ -81,17 +106,29 @@ async function armar(homenajes) {
   for (const h of homenajes) {
     const contrato = textoONull(h.contrato);
     const orden = (contrato && erp.resumen[contrato]) || null;
-    const propias = exequiasPor.get(h.asistencia_id) || [];
-    const delErp = orden?.exequia ? [{ origen: 'ERP', tipo: 'Exequia', ...orden.exequia }] : [];
-    servicios[h.id] = {
-      tipo_servicio: orden?.tipo_servicio ?? null,
-      convenio: orden?.convenio ?? null,
-      destino_final: orden?.destino_final ?? null,
-      observaciones: orden?.observaciones ?? null,
-      exequias: propias.length ? propias : delErp
-    };
+    servicios[h.id] = servicioDe(orden, exequiasPor.get(h.asistencia_id) || []);
   }
   return { erp_error: erp.error, servicios };
 }
 
-module.exports = { armar };
+/**
+ * Datos del servicio de la orden que el asesor anotó en el prospecto, con las
+ * mismas reglas que las tarjetas de salas, más el contratante de la orden en el
+ * ERP. `contrato` llega limpio (utils/ordenServicio). `encontrada` dice si el
+ * ERP conoce la orden; es null cuando el ERP no respondió.
+ */
+async function deContrato(contrato) {
+  const [exequias, erp] = await Promise.all([
+    repo.asistenciasConContrato(contrato).then((ids) => repo.exequiasDe(ids)),
+    leerErp([contrato], LECTURA_PROSPECTO)
+  ]);
+  const orden = erp.resumen[contrato] || null;
+  return {
+    erp_error: erp.error,
+    encontrada: erp.error ? null : !!orden,
+    servicio: servicioDe(orden, exequias.map(exequiaH360)),
+    contratante: orden?.contratante ?? null
+  };
+}
+
+module.exports = { armar, deContrato };
