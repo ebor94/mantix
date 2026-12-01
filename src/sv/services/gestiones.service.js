@@ -169,13 +169,18 @@ async function resumenDia(asesorId, fecha) {
 }
 
 const CANAL_WHATSAPP = 'whatsapp';
+const CANAL_PRESENCIAL = 'presencial';
 
-// WhatsApp es un canal solo de Prenecesidad (spec 2026-11-30). Los demás
-// canales valen en todas las áreas y no consultan nada.
-async function canalPermitido(canal, areaId) {
-  if (canal !== CANAL_WHATSAPP) return true;
+// Reglas por canal en el área del prospecto (spec 2026-11-30):
+//  - WhatsApp solo vale en Prenecesidad.
+//  - Presencial en Prenecesidad exige la firma del cliente como constancia de la visita.
+// Los demás canales valen en todas las áreas y no consultan nada.
+async function reglasCanal(canal, areaId) {
+  if (canal !== CANAL_WHATSAPP && canal !== CANAL_PRESENCIAL) return { permitido: true, exigeFirma: false };
   const area = await SvArea.findByPk(areaId, { attributes: ['area_codigo'] });
-  return area?.area_codigo === AREAS.PRENEC;
+  const esPrenec = area?.area_codigo === AREAS.PRENEC;
+  if (canal === CANAL_WHATSAPP) return { permitido: esPrenec, exigeFirma: false };
+  return { permitido: true, exigeFirma: esPrenec };
 }
 
-module.exports = { crear, historial, resumenDia, canalPermitido };
+module.exports = { crear, historial, resumenDia, reglasCanal };

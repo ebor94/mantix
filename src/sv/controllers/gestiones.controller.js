@@ -35,11 +35,17 @@ async function create(req, res, next) {
     const alcance = req.body.venta ? fueraDeAlcanceVentas : fueraDeAlcance;
     const p = await prospectoVisible(req, res, req.body.gest_prosp_id, alcance);
     if (!p) return;
-    // WhatsApp solo en Prenecesidad; se mira después del alcance para no revelar el área de un prospecto ajeno.
-    if (!(await gestiones.canalPermitido(req.body.gest_canal, p.prosp_area_id))) {
+    // Las reglas del canal se miran después del alcance, para no revelar el área de un prospecto ajeno.
+    const reglas = await gestiones.reglasCanal(req.body.gest_canal, p.prosp_area_id);
+    if (!reglas.permitido) {
       return fail(res, 422, ERROR_CODES.VALIDATION_ERROR, 'El canal WhatsApp solo está disponible en Prenecesidad');
     }
-    const g = await gestiones.crear(req.body, req.user.usr_id);
+    const { firma, ...sinFirma } = req.body;
+    if (reglas.exigeFirma && !firma) {
+      return fail(res, 422, ERROR_CODES.VALIDATION_ERROR, 'La gestión presencial en Prenecesidad requiere la firma del cliente');
+    }
+    // Una firma donde no se pide no se guarda.
+    const g = await gestiones.crear(reglas.exigeFirma ? req.body : sinFirma, req.user.usr_id);
     return created(res, g);
   } catch (e) {
     return next(e);

@@ -8,7 +8,7 @@ const request = require('supertest');
 jest.mock('../src/sv/models', () => ({ SvUsuario: { findAll: jest.fn() } }));
 jest.mock('../src/sv/services/prospectos.service', () => ({ obtenerAlcance: jest.fn() }));
 jest.mock('../src/sv/services/gestiones.service', () => ({
-  crear: jest.fn(), historial: jest.fn(), resumenDia: jest.fn(), canalPermitido: jest.fn()
+  crear: jest.fn(), historial: jest.fn(), resumenDia: jest.fn(), reglasCanal: jest.fn(), firmaDe: jest.fn()
 }));
 
 const { SvUsuario } = require('../src/sv/models');
@@ -36,6 +36,9 @@ const PROSPECTOS = {
 
 const VENTA = { clave: 'clave-0001', items: [{ prod_id: 10, cantidad: 1, precio_unitario: 5 }] };
 const GESTION = { gest_prosp_id: 100, gest_canal: 'llamada', gest_comentario: 'Llamada de seguimiento' };
+const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const FIRMA = { imagen: `data:image/png;base64,${PNG_1X1}`, nombre: 'Marta Gómez' };
+const PRESENCIAL = { ...GESTION, gest_canal: 'presencial' };
 
 // supertest 6 escucha en '::' y conecta a 127.0.0.1. En macOS ese puerto puede
 // estar tomado en 127.0.0.1 por otro proceso (editores, agentes) y la petición
@@ -78,7 +81,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   prospectos.obtenerAlcance.mockImplementation(async (id) => PROSPECTOS[id] || null);
   gestiones.crear.mockResolvedValue({ gest_id: 1 });
-  gestiones.canalPermitido.mockResolvedValue(true);
+  gestiones.reglasCanal.mockResolvedValue({ permitido: true, exigeFirma: false });
   gestiones.historial.mockResolvedValue({ items: [], total: 0, page: 1, limit: 20, hasMore: false });
   gestiones.resumenDia.mockResolvedValue({ total: 0, positivas: 0, llamadas: 0, presenciales: 0 });
   SvUsuario.findAll.mockResolvedValue([]);
@@ -320,12 +323,12 @@ describe('POST /api/sv/gestiones — canal WhatsApp', () => {
   test('whatsapp en un prospecto de Prenecesidad → 201', async () => {
     const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...GESTION, gest_canal: 'whatsapp' });
     expect(r.status).toBe(201);
-    expect(gestiones.canalPermitido).toHaveBeenCalledWith('whatsapp', 1);
+    expect(gestiones.reglasCanal).toHaveBeenCalledWith('whatsapp', 1);
     expect(gestiones.crear).toHaveBeenCalledWith(expect.objectContaining({ gest_canal: 'whatsapp' }), 10);
   });
 
   test('whatsapp en un prospecto de otra área → 422 con el mensaje y no registra', async () => {
-    gestiones.canalPermitido.mockResolvedValue(false);
+    gestiones.reglasCanal.mockResolvedValue({ permitido: false, exigeFirma: false });
     const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...GESTION, gest_canal: 'whatsapp' });
     expect(r.status).toBe(422);
     expect(r.body).toEqual({
@@ -346,13 +349,55 @@ describe('POST /api/sv/gestiones — canal WhatsApp', () => {
     const r = await request(await app(ASESOR)).post('/api/sv/gestiones')
       .send({ ...GESTION, gest_prosp_id: 101, gest_canal: 'whatsapp' });
     expect(r.status).toBe(403);
-    expect(gestiones.canalPermitido).not.toHaveBeenCalled();
+    expect(gestiones.reglasCanal).not.toHaveBeenCalled();
     expect(gestiones.crear).not.toHaveBeenCalled();
   });
 
   test('los canales de siempre también pasan por la regla con el área del prospecto', async () => {
     const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send(GESTION);
     expect(r.status).toBe(201);
-    expect(gestiones.canalPermitido).toHaveBeenCalledWith('llamada', 1);
+    expect(gestiones.reglasCanal).toHaveBeenCalledWith('llamada', 1);
+  });
+});
+
+describe('POST /api/sv/gestiones — firma de la visita presencial', () => {
+  test('presencial que exige firma y no la trae → 422 con su mensaje y no registra', async () => {
+    gestiones.reglasCanal.mockResolvedValue({ permitido: true, exigeFirma: true });
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send(PRESENCIAL);
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({
+      success: false, error: 'VALIDATION_ERROR', message: 'La gestión presencial en Prenecesidad requiere la firma del cliente'
+    });
+    expect(gestiones.reglasCanal).toHaveBeenCalledWith('presencial', 1);
+    expect(gestiones.crear).not.toHaveBeenCalled();
+  });
+
+  test('presencial que exige firma y la trae → 201 y el servicio recibe la firma', async () => {
+    gestiones.reglasCanal.mockResolvedValue({ permitido: true, exigeFirma: true });
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...PRESENCIAL, firma: FIRMA });
+    expect(r.status).toBe(201);
+    expect(gestiones.crear).toHaveBeenCalledWith(expect.objectContaining({ gest_canal: 'presencial', firma: FIRMA }), 10);
+  });
+
+  test('una firma donde no se exige no llega al servicio', async () => {
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...GESTION, firma: FIRMA });
+    expect(r.status).toBe(201);
+    expect(gestiones.crear.mock.calls[0][0]).not.toHaveProperty('firma');
+  });
+
+  test('una imagen que no es PNG → 422 Datos inválidos sin consultar el prospecto', async () => {
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones')
+      .send({ ...PRESENCIAL, firma: { imagen: 'data:image/png;base64,R0lGODlhAQABAAAAACw=', nombre: 'Marta' } });
+    expect(r.status).toBe(422);
+    expect(r.body.message).toBe('Datos inválidos');
+    expect(prospectos.obtenerAlcance).not.toHaveBeenCalled();
+    expect(gestiones.crear).not.toHaveBeenCalled();
+  });
+
+  test('fuera de alcance → 403 antes de mirar el canal y la firma', async () => {
+    const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send({ ...PRESENCIAL, gest_prosp_id: 101 });
+    expect(r.status).toBe(403);
+    expect(gestiones.reglasCanal).not.toHaveBeenCalled();
+    expect(gestiones.crear).not.toHaveBeenCalled();
   });
 });
