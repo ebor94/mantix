@@ -9,6 +9,7 @@ jest.mock('../src/sv/services/datosServicio', () => ({ armar: jest.fn(), deContr
 
 const express = require('express');
 const request = require('supertest');
+const logger = require('../src/utils/logger');
 const prospectos = require('../src/sv/services/prospectos.service');
 const datosServicio = require('../src/sv/services/datosServicio');
 const { svAreaGuard } = require('../src/sv/middleware/svAreaGuard');
@@ -61,6 +62,23 @@ describe('GET /prospectos/:id/orden-servicio', () => {
     expect(r.body).toEqual({ success: true, data: { contrato: '42662', ...DATOS } });
     expect(prospectos.obtenerOrdenServicio).toHaveBeenCalledWith(100);
     expect(datosServicio.deContrato).toHaveBeenCalledWith('42662');
+    expect(logger.info).toHaveBeenCalledWith('[PROSPECTO_ORDEN] prosp_id=100 usr_id=10 encontrada=true');
+  });
+
+  test('el rastro no lleva número de contrato, nombre ni teléfono', async () => {
+    await get(ASESOR, 100);
+    expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/42662|MARTA|3001234567/);
+  });
+
+  test('si el ERP falla (encontrada null) el rastro lo dice', async () => {
+    datosServicio.deContrato.mockResolvedValue({ ...DATOS, encontrada: null, erp_error: 'ERP no disponible', servicio: null, contratante: null });
+    await get(ASESOR, 100);
+    expect(logger.info).toHaveBeenCalledWith('[PROSPECTO_ORDEN] prosp_id=100 usr_id=10 encontrada=null');
+  });
+
+  test.each([['sin número', 101], ['fuera de alcance', 200], ['no existe', 999]])('sin rastro cuando no se lee la orden: %s', async (_n, id) => {
+    await get(ASESOR, id);
+    expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('[PROSPECTO_ORDEN]'));
   });
 
   test('sin número de orden → 200 con todo en null y sin consultar H360 ni el ERP', async () => {

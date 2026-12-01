@@ -24,6 +24,7 @@ jest.mock('../src/sv/services/datosServicio', () => ({ armar: jest.fn() }));
 jest.mock('../src/sv/services/cambiosDatos.service', () => ({ registrarCambios: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
+const { Op } = require('sequelize');
 const M = require('../src/sv/models');
 const repo = require('../src/sv/services/homenajesSala.repo');
 const datosServicio = require('../src/sv/services/datosServicio');
@@ -205,6 +206,7 @@ describe('atender', () => {
     repo.obtener.mockResolvedValue(H(55));
     M.SvSalaContratante.findOne.mockResolvedValue(null);
     M.SvGestion.findOne.mockResolvedValue(null);
+    M.SvProspecto.update.mockResolvedValue([1]);
   });
 
   test('403 para supervisor', async () => {
@@ -434,11 +436,24 @@ describe('atender', () => {
       await salas.atender(55, ASESOR, {});
 
       expect(M.SvProspecto.update).toHaveBeenCalledWith(
-        { prosp_orden_servicio: 'C-9' }, { where: { prosp_id: 901 }, transaction: t });
+        { prosp_orden_servicio: 'C-9' },
+        { where: { prosp_id: 901, [Op.or]: [{ prosp_orden_servicio: null }, { prosp_orden_servicio: '' }] }, transaction: t });
       expect(registrarCambios).toHaveBeenCalledWith({
         entidad: 'prospecto', entidadId: 901, usrId: 7, campos: ['prosp_orden_servicio'],
         antes: { prosp_orden_servicio: null }, despues: { prosp_orden_servicio: 'C-9' }, transaction: t
       });
+      expect(t.commit).toHaveBeenCalled();
+    });
+
+    test('si alguien guardó un número en el medio (0 filas), no se registra el cambio y se vincula igual', async () => {
+      personas.buscarPorTelefono.mockResolvedValue({ persona_id: 500 });
+      M.SvProspecto.findOne.mockResolvedValue({ prosp_id: 901, prosp_orden_servicio: null });
+      M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(901, 8));
+      M.SvProspecto.update.mockResolvedValue([0]);
+
+      await salas.atender(55, ASESOR, {});
+
+      expect(registrarCambios).not.toHaveBeenCalled();
       expect(t.commit).toHaveBeenCalled();
     });
 

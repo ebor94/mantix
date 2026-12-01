@@ -8,6 +8,7 @@ const { grupoIdsAccesibles, areaIdsAccesibles } = require('../utils/acceso');
 const { fueraDeAlcance } = require('../utils/alcanceProspecto');
 const { ordenServicioValida } = require('../utils/ordenServicio');
 const datosServicio = require('../services/datosServicio');
+const logger = require('../../utils/logger');
 
 // Supervisor+ puede filtrar por un asesor específico vía ?asesor_id=.
 // Los ASESOR / AGENTE_SVC ya tienen scope.asesorId forzado al propio usr_id
@@ -96,7 +97,10 @@ async function ordenServicio(req, res, next) {
     if (!contrato) {
       return ok(res, { contrato: null, encontrada: null, erp_error: null, servicio: null, contratante: null });
     }
-    return ok(res, { contrato, ...(await datosServicio.deContrato(contrato)) });
+    const datos = await datosServicio.deContrato(contrato);
+    // Deja rastro de quién consultó los datos de una orden del ERP (solo identificadores).
+    logger.info(`[PROSPECTO_ORDEN] prosp_id=${p.prosp_id} usr_id=${req.user.usr_id} encontrada=${datos.encontrada}`);
+    return ok(res, { contrato, ...datos });
   } catch (e) {
     return next(e);
   }

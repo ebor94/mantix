@@ -241,13 +241,18 @@ async function atender(homenajeId, user, body = {}) {
     if (activo) {
       prospId = activo.prosp_id;
       if (orden && !activo.prosp_orden_servicio) {
-        await SvProspecto.update({ prosp_orden_servicio: orden }, { where: { prosp_id: prospId }, transaction: t });
-        await registrarCambios({
-          entidad: 'prospecto', entidadId: prospId, usrId: user.usr_id, campos: ['prosp_orden_servicio'],
-          antes: { prosp_orden_servicio: activo.prosp_orden_servicio ?? null },
-          despues: { prosp_orden_servicio: orden },
-          transaction: t
-        });
+        const [afectadas] = await SvProspecto.update(
+          { prosp_orden_servicio: orden },
+          { where: { prosp_id: prospId, [Op.or]: [{ prosp_orden_servicio: null }, { prosp_orden_servicio: '' }] }, transaction: t }
+        );
+        if (afectadas === 1) {
+          await registrarCambios({
+            entidad: 'prospecto', entidadId: prospId, usrId: user.usr_id, campos: ['prosp_orden_servicio'],
+            antes: { prosp_orden_servicio: activo.prosp_orden_servicio ?? null },
+            despues: { prosp_orden_servicio: orden },
+            transaction: t
+          });
+        }
       }
     } else {
       const nuevo = await SvProspecto.create({
