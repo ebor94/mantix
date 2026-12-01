@@ -21,6 +21,8 @@ beforeAll(async () => {
     (1101, 'abc-110', 'Ford', 'F1', 'CARROZA', 1, NULL, NULL, NULL),
     (1102, 'XYZ 110', 'Kia', 'K2', 'CARROZA', 1, NULL, NULL, NULL),
     (1103, 'OFF110', 'Kia', 'K3', 'CARROZA', 0, 'DESINFECCION', 'Desinfección vencida', '2026-11-28 07:30:00')`);
+  await conn.query(`INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo, propietario, proveedor_empresa) VALUES
+    (1104, 'PRV-110', 'Great Wall', 'Haval', 'CARROZA', 1, 'PROVEEDOR', 'Transportes XYZ')`);
   await conn.query(`INSERT INTO asistencias (id, codigo, nombre_ser_querido, contrato, estado, created_at) VALUES
     (1101, 'H360-2026-1101', 'María Gómez', 'C-77', 'NUEVO', '2026-10-30 08:00:00'),
     (1102, 'H360-2026-1102', 'Pedro Ruiz', 'C-78', 'ASISTENCIA', '2026-10-30 09:00:00'),
@@ -68,6 +70,17 @@ test('vehículos propios: búsqueda por placa normalizada, con su estado en H360
 test('un propio inactivo se encuentra con el motivo y la fecha de la inactivación', async () => {
   expect(propios(await h360.buscarVehiculosPropios('off'))).toEqual([OFF110]);
   expect(await h360.obtenerVehiculoPropioPorPlaca('off-110')).toEqual(OFF110);
+});
+
+test('un vehículo de proveedor en H360 no es propio: se lee aparte con su empresa', async () => {
+  expect(propios(await h360.buscarVehiculosPropios('110')).map((v) => v.placa)).not.toContain('PRV110');
+  expect(await h360.obtenerVehiculoPropioPorPlaca('PRV110')).toBeNull();
+  expect(propios(await h360.listarVehiculosPropios()).map((v) => v.placa)).not.toContain('PRV110');
+  expect(await h360.obtenerVehiculoProveedorPorPlaca('prv 110')).toEqual(
+    { id: 1104, placa: 'PRV110', marca: 'Great Wall', modelo: 'Haval', empresa: 'Transportes XYZ' },
+  );
+  expect(await h360.obtenerVehiculoProveedorPorPlaca('ABC110')).toBeNull();
+  expect(await h360.obtenerVehiculoProveedorPorPlaca('-')).toBeNull();
 });
 
 test('la lista sin filtro pone primero los activos; la siembra solo toma activos', async () => {

@@ -1,5 +1,22 @@
 const db = require('../config/db')
 
+const PROPIETARIOS = ['EMPRESA', 'PROVEEDOR']
+const EMPRESA_MAX = 150
+
+/**
+ * Dueño del vehículo. Portería registra como proveedor de asistencias el carro de un proveedor que está
+ * en la flota solo para asignarlo a exequias, y muestra su empresa sin que el guarda la escriba.
+ * Devuelve { error } o { propietario, proveedor_empresa } (la empresa solo con PROVEEDOR).
+ */
+function leerPropietario(propietario, proveedorEmpresa) {
+  if (!PROPIETARIOS.includes(propietario)) return { error: 'El propietario debe ser EMPRESA o PROVEEDOR' }
+  if (propietario === 'EMPRESA') return { propietario, proveedor_empresa: null }
+  const empresa = String(proveedorEmpresa ?? '').trim()
+  if (!empresa) return { error: 'Indica la empresa del proveedor' }
+  if (empresa.length > EMPRESA_MAX) return { error: `La empresa del proveedor admite máximo ${EMPRESA_MAX} caracteres` }
+  return { propietario, proveedor_empresa: empresa }
+}
+
 async function listar(req, res, next) {
   try {
     const filtros = []
@@ -29,16 +46,19 @@ async function crear(req, res, next) {
   try {
     const { placa, marca, modelo, anio, tipo, activo, observaciones } = req.body
     if (!placa) return res.status(400).json({ mensaje: 'La placa es requerida' })
+    const dueno = leerPropietario(req.body.propietario ?? 'EMPRESA', req.body.proveedor_empresa)
+    if (dueno.error) return res.status(400).json({ mensaje: dueno.error })
     const [dup] = await db.query('SELECT id FROM vehiculos WHERE placa = ?', [placa.trim().toUpperCase()])
     if (dup.length) return res.status(409).json({ mensaje: 'Ya existe un vehículo con esa placa' })
     const [r] = await db.query(
-      `INSERT INTO vehiculos (placa, marca, modelo, anio, tipo, activo, observaciones)
-       VALUES (?,?,?,?,?,?,?)`,
+      `INSERT INTO vehiculos (placa, marca, modelo, anio, tipo, activo, observaciones, propietario, proveedor_empresa)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
       [
         placa.trim().toUpperCase(), marca || null, modelo || null,
         anio || null, tipo || 'CARROZA',
         activo === false ? 0 : 1,
         observaciones || null,
+        dueno.propietario, dueno.proveedor_empresa,
       ]
     )
     const [nuevo] = await db.query('SELECT * FROM vehiculos WHERE id = ?', [r.insertId])
@@ -54,6 +74,14 @@ async function actualizar(req, res, next) {
     for (const k of CAMPOS) if (req.body[k] !== undefined) updates[k] = req.body[k]
     if (updates.placa) updates.placa = String(updates.placa).trim().toUpperCase()
     if (typeof updates.activo === 'boolean') updates.activo = updates.activo ? 1 : 0
+    if (req.body.propietario !== undefined) {
+      const dueno = leerPropietario(req.body.propietario, req.body.proveedor_empresa)
+      if (dueno.error) return res.status(400).json({ mensaje: dueno.error })
+      updates.propietario = dueno.propietario
+      updates.proveedor_empresa = dueno.proveedor_empresa
+    } else if (req.body.proveedor_empresa !== undefined) {
+      return res.status(400).json({ mensaje: 'Indica el propietario junto con la empresa del proveedor' })
+    }
     if (!Object.keys(updates).length)
       return res.status(400).json({ mensaje: 'Nada que actualizar' })
     if (updates.placa) {

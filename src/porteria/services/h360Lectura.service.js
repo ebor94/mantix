@@ -25,6 +25,9 @@ const FROM_EXEQUIA = `
     JOIN asistencias a ON a.id = e.asistencia_id
     LEFT JOIN vehiculos v ON v.id = e.vehiculo_id`;
 
+// Dueño en H360 (src/scripts/h360_vehiculos_propietario.sql): solo los de la empresa son propios.
+const ES_PROPIO = "propietario = 'EMPRESA'";
+const conPlacaNormalizadaSimple = (v) => (v ? { ...v, placa: normalizarPlaca(v.placa) } : null);
 const conPlacaNormalizada = (v) => (v ? {
   ...v,
   placa: normalizarPlaca(v.placa),
@@ -70,7 +73,7 @@ function crearH360Lectura(bd) {
       if (q && !buscada) return [];
       const filtro = q ? `AND ${placaSql('placa')} LIKE ?` : '';
       const filas = await consultar(
-        `SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE 1 = 1 ${filtro} ORDER BY activo DESC, placa LIMIT ${LIMITE}`,
+        `SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE ${ES_PROPIO} ${filtro} ORDER BY activo DESC, placa LIMIT ${LIMITE}`,
         q ? [patronContiene(buscada)] : [],
       );
       return filas.map(conPlacaNormalizada);
@@ -78,7 +81,7 @@ function crearH360Lectura(bd) {
 
     /** Todos los propios activos (para la siembra de la puesta en marcha). */
     async listarVehiculosPropios() {
-      const filas = await consultar(`SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE activo = 1 ORDER BY placa, id`);
+      const filas = await consultar(`SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE activo = 1 AND ${ES_PROPIO} ORDER BY placa, id`);
       return filas.map(conPlacaNormalizada);
     },
 
@@ -86,7 +89,18 @@ function crearH360Lectura(bd) {
       const buscada = normalizarPlaca(placa);
       if (!buscada) return null;
       return conPlacaNormalizada(await primera(
-        `SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE ${placaSql('placa')} = ? ORDER BY activo DESC, id LIMIT 1`,
+        `SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE ${ES_PROPIO} AND ${placaSql('placa')} = ? ORDER BY activo DESC, id LIMIT 1`,
+        [buscada],
+      ));
+    },
+
+    /** Un carro de proveedor que está en la flota de H360 (para asignarlo a exequias), con su empresa. */
+    async obtenerVehiculoProveedorPorPlaca(placa) {
+      const buscada = normalizarPlaca(placa);
+      if (!buscada) return null;
+      return conPlacaNormalizadaSimple(await primera(
+        `SELECT id, placa, marca, modelo, proveedor_empresa AS empresa FROM vehiculos
+          WHERE propietario = 'PROVEEDOR' AND ${placaSql('placa')} = ? ORDER BY activo DESC, id LIMIT 1`,
         [buscada],
       ));
     },

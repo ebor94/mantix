@@ -23,6 +23,7 @@ function crearAppPrueba(deps = {}) {
       buscarAsistenciasEnTraslado: jest.fn(async () => []),
       buscarExequias: jest.fn(async () => []),
       obtenerVehiculoPropioPorPlaca: jest.fn(async () => null),
+      obtenerVehiculoProveedorPorPlaca: jest.fn(async () => null),
     },
     motivos: { listarActivos: jest.fn(async () => []) },
     vehiculosExternos: {

@@ -19,6 +19,9 @@ CREATE TABLE vehiculos (
   modelo VARCHAR(50) NULL,
   anio INT NULL,
   tipo VARCHAR(30) NOT NULL DEFAULT 'CARROZA',
+  -- Dueño (src/scripts/h360_vehiculos_propietario.sql): un PROVEEDOR entra a Portería como proveedor de asistencias.
+  propietario ENUM('EMPRESA','PROVEEDOR') NOT NULL DEFAULT 'EMPRESA',
+  proveedor_empresa VARCHAR(150) NULL,
   activo TINYINT(1) NOT NULL DEFAULT 1,
   observaciones TEXT NULL,
   -- Por qué está inactivo (src/scripts/h360_desinfecciones_migration.sql).

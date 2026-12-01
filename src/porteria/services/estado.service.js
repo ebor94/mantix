@@ -4,17 +4,21 @@ const PorteriaError = require('../utils/PorteriaError');
 const { normalizarPlaca } = require('../utils/placa');
 const repoEstado = require('../repositorios/estado');
 const repoEventos = require('../repositorios/eventos');
+const { comoExterno } = require('./vehiculoProveedorH360');
 
 function crearServicioEstado({ bd, h360, vehiculosExternos }) {
   async function sugerir(placaCruda) {
     const placa = normalizarPlaca(typeof placaCruda === 'string' ? placaCruda : '');
     if (!placa) throw new PorteriaError(400, 'VALIDACION', 'Indica la placa');
 
-    const [vehiculo, externo, estado] = await Promise.all([
+    const [vehiculo, deProveedor, delCatalogo, estado] = await Promise.all([
       h360.obtenerVehiculoPropioPorPlaca(placa),
+      h360.obtenerVehiculoProveedorPorPlaca(placa),
       vehiculosExternos.obtenerPorPlaca(placa),
       repoEstado.obtener(bd.obtener(), placa),
     ]);
+    // Lo que dice H360 del dueño manda sobre el catálogo de proveedores de Portería.
+    const externo = !vehiculo && deProveedor ? comoExterno(deProveedor, delCatalogo) : delCatalogo;
     const tipo = vehiculo ? 'PROPIO' : externo ? externo.tipo : null;
     // Mismo criterio que al registrar: sin historial, un propio está dentro y un proveedor fuera.
     const tipoVehiculo = vehiculo ? 'PROPIO' : externo?.tipo ?? estado?.tipo_vehiculo ?? null;

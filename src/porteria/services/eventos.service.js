@@ -8,6 +8,7 @@ const repoEventos = require('../repositorios/eventos');
 const repoEstado = require('../repositorios/estado');
 const { registrarAuditoria } = require('../repositorios/auditoria');
 const { ROLES } = require('./auth.service');
+const { comoExterno, TIPO_PROVEEDOR_H360 } = require('./vehiculoProveedorH360');
 const {
   leerEntradaRegistro, leerCambiosCorreccion, crearResolutorDetalle, CAMPOS_REFERENCIA, CAMPOS_CONDUCTOR, CAMPOS_DEL_GRUPO, porSerQuerido,
 } = require('./detalleEvento');
@@ -38,8 +39,16 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
   async function resolverVehiculo(entrada) {
     const vehiculo = await h360.obtenerVehiculoPropioPorPlaca(entrada.placa);
     if (vehiculo) return { tipo: 'PROPIO', vehiculo, externo: null };
-    if (entrada.tipo_vehiculo === 'PROPIO') throw regla('La placa no está registrada como vehículo de la empresa');
-    const externo = await vehiculosExternos.obtenerPorPlaca(entrada.placa);
+    const deProveedor = await h360.obtenerVehiculoProveedorPorPlaca(entrada.placa);
+    if (entrada.tipo_vehiculo === 'PROPIO') {
+      throw regla(deProveedor
+        ? `La placa es de un proveedor (${deProveedor.empresa}) según H360`
+        : 'La placa no está registrada como vehículo de la empresa');
+    }
+    const delCatalogo = await vehiculosExternos.obtenerPorPlaca(entrada.placa);
+    // Un carro de proveedor de la flota de H360 entra como proveedor de asistencias, con la empresa de H360.
+    if (deProveedor) return { tipo: TIPO_PROVEEDOR_H360, vehiculo: null, externo: comoExterno(deProveedor, delCatalogo) };
+    const externo = delCatalogo;
     const tipo = externo ? externo.tipo : entrada.tipo_vehiculo;
     if (!tipo) throw regla('Indica el tipo de vehículo');
     return { tipo, vehiculo: null, externo };

@@ -24,6 +24,8 @@ beforeAll(async () => {
   await conn.query("INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo) VALUES (2701, 'S7P-001', 'Ford', 'F', 'CARROZA', 1)");
   await conn.query(`INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo, inactivo_origen, inactivo_motivo, inactivo_at)
     VALUES (2702, 'S7P-002', 'Ford', 'F', 'CARROZA', 0, 'DESINFECCION', 'Desinfección vencida', '2026-11-28 07:30:00')`);
+  await conn.query(`INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo, propietario, proveedor_empresa)
+    VALUES (2703, 'S7H-001', 'Great Wall', 'Haval', 'CARROZA', 1, 'PROVEEDOR', 'Transportes XYZ')`);
   const [motivos] = await conn.query('SELECT id, codigo FROM por_motivos');
   for (const { id, codigo } of motivos) m[codigo] = id;
   const h360 = crearH360Lectura(bd);
@@ -102,4 +104,23 @@ test('propio inactivo en H360: se reconoce como propio con su motivo y se le reg
   expect(salida).toMatchObject({ tipo_vehiculo: 'PROPIO', sentido: 'SALIDA' });
   const ingreso = await eventos.registrar({ sentido: 'INGRESO', placa: 'S7P002', motivo_id: m.TANQUEO, conductor_usuario: 'jperez' }, sesion);
   expect(ingreso).toMatchObject({ tipo_vehiculo: 'PROPIO', sentido: 'INGRESO' });
+});
+
+test('vehículo de proveedor en H360: proveedor de asistencias con su empresa, entra y sale como proveedor', async () => {
+  expect(await estado.sugerir('S7H001')).toMatchObject({
+    tipo_vehiculo: 'PROVEEDOR_ASISTENCIA', vehiculo: null, estado: null, sentido_sugerido: 'INGRESO',
+    vehiculo_externo: { id: null, placa: 'S7H001', tipo: 'PROVEEDOR_ASISTENCIA', empresa: 'Transportes XYZ', origen: 'H360' },
+  });
+  const proveedor = { placa: 'S7H001', motivo_id: m.OTRO, referencia_texto: 'Traslado', conductor_nombre: 'Luis', conductor_documento: '9' };
+  // Sin empresa en el cuerpo: se toma la de H360. No se crea en el catálogo de proveedores.
+  const ingreso = await eventos.registrar({ ...proveedor, sentido: 'INGRESO', tipo_vehiculo: 'PROVEEDOR_ASISTENCIA', guardar_en_catalogo: true }, sesion);
+  expect(ingreso).toMatchObject({ tipo_vehiculo: 'PROVEEDOR_ASISTENCIA', empresa: 'Transportes XYZ' });
+  expect(await vehiculosExternos.obtenerPorPlaca('S7H001')).toBeNull();
+  const salida = await eventos.registrar({ ...proveedor, sentido: 'SALIDA' }, sesion);
+  expect(salida).toMatchObject({ tipo_vehiculo: 'PROVEEDOR_ASISTENCIA', empresa: 'Transportes XYZ' });
+});
+
+test('un vehículo de proveedor en H360 no se puede registrar como propio', async () => {
+  await expect(eventos.registrar({ sentido: 'INGRESO', placa: 'S7H001', tipo_vehiculo: 'PROPIO', motivo_id: m.TANQUEO, conductor_usuario: 'jperez' }, sesion))
+    .rejects.toMatchObject({ statusCode: 422, message: 'La placa es de un proveedor (Transportes XYZ) según H360' });
 });

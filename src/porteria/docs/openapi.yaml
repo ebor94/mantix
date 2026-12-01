@@ -251,7 +251,7 @@ paths:
     get:
       tags: [Portería]
       summary: POR-EST-003 · Sugerencia de sentido y datos de una placa
-      description: Un vehículo de la empresa inactivo en H360 se reconoce como PROPIO y se puede registrar; `vehiculo` trae `activo` false, `inactivo_motivo` (p. ej. Desinfección vencida) e `inactivo_desde` (AAAA-MM-DD).
+      description: Un vehículo de H360 con propietario PROVEEDOR llega como PROVEEDOR_ASISTENCIA, con `vehiculo_externo` = { id (del catálogo o null), placa, tipo, empresa (la de H360), descripcion, origen H360 }. Un vehículo de la empresa inactivo en H360 se reconoce como PROPIO y se puede registrar; `vehiculo` trae `activo` false, `inactivo_motivo` (p. ej. Desinfección vencida) e `inactivo_desde` (AAAA-MM-DD).
       parameters: [{ name: placa, in: path, required: true, schema: { type: string } }]
       responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } }
 

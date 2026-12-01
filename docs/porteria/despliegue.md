@@ -146,3 +146,7 @@ Si el login responde "Tu usuario no tiene acceso a Portería. Contacta a TI.", e
 - [ ] Un registro forzado ("Registrar igual") aparece marcado como inconsistente en Movimientos.
 
 Anotar cualquier diferencia y enviarla al equipo de desarrollo.
+
+## Actualizaciones que exigen un script de H360 antes del backend
+
+- **Dueño del vehículo** (`propietario`, `proveedor_empresa` en `vehiculos`): correr `src/scripts/h360_vehiculos_propietario.sql` en `serfuweb` **antes** de actualizar el backend (Portería lee esas columnas; sin ellas la consulta de placas falla con 500). El script se puede repetir y termina mostrando cuántos vehículos hay por propietario (todos `EMPRESA` al principio). Luego se marca cada carro de proveedor en la pantalla de Vehículos de H360.
