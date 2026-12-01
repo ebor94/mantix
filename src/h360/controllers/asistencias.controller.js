@@ -266,6 +266,65 @@ async function tieneVelacion(asistenciaId) {
 }
 
 /**
+ * ¿Portería registró el ingreso del Ser Querido?
+ *
+ * Es el portón para salir de ASISTENCIA. Sin este evento no queda registro de
+ * a qué hora llegó el Ser Querido al laboratorio, y el caso avanza a
+ * preservación sin ese eslabón: la hora de llegada solo la sabe quien lo
+ * recibió en la portería, así que una vez que el caso siguió adelante no hay
+ * de dónde reconstruirla —y es justo lo que la familia pregunta—.
+ *
+ * Mismos filtros que /ingreso-porteria, porque este portón tiene que contar lo
+ * mismo que muestra el renglón del F-01: `sentido = 'INGRESO'` y `anulado = 0`.
+ * Un ingreso anulado no es un ingreso —portería lo corrigió— y aceptarlo
+ * abriría el portón con un evento que el propio módulo ya desconoció.
+ *
+ * NO se filtra por motivo, igual que /ingreso-porteria: todo INGRESO con
+ * `asistencia_id` es del Ser Querido. Y NO hay exención por
+ * `viene_otra_ciudad`: el Ser Querido entra físicamente al laboratorio venga de
+ * donde venga, y portería puede registrar vehículos de terceros
+ * (`tipo_vehiculo` admite PROVEEDOR y PROVEEDOR_ASISTENCIA). No hay ningún caso
+ * de otra ciudad creado desde que portería registra, así que exceptuarlos sería
+ * inventar la regla; si hiciera falta se decide después, con datos.
+ *
+ * Tampoco se une con `por_motivos`, que en /ingreso-porteria solo está para
+ * nombrar el motivo: acá un `motivo_id` huérfano haría que el JOIN descartara
+ * la fila y trabaría un caso que sí tiene ingreso.
+ *
+ * Límite conocido y deliberado: cuando portería registra UN evento para varios
+ * Seres Queridos —un vehículo que trae dos—, `asistencia_id` guarda solo el
+ * primero y los demás quedan en `referencia_snapshot.$.asistencias[].id`
+ * (migración 010 del módulo de Portería). Este portón mira solo
+ * `asistencia_id`, igual que /ingreso-porteria, para que el portón y el
+ * renglón del F-01 digan siempre lo mismo: si acá se contara el JSON y allá
+ * no, la pantalla mostraría «falta el ingreso» y apagaría el botón sobre un
+ * caso que el backend sí dejaría pasar, y no habría por dónde avanzar. El
+ * segundo Ser Querido de un registro compartido queda entonces frenado: hay
+ * que destrabarlo registrándole su propio ingreso. El día que haya que
+ * cubrirlo, se cambian los dos lugares juntos.
+ *
+ * Medido contra producción: portería empezó a registrar alrededor del 25-26 de
+ * noviembre de 2026 —antes de eso ningún caso tiene evento— y desde entonces 29
+ * de los últimos 36 avances a PRESERVACION tenían ingreso. Los 7 que este
+ * portón habría frenado son casos en que portería no registró (varios de
+ * madrugada, tres con conductor externo), no exenciones legítimas: ahí frenar
+ * es el punto.
+ *
+ * Acá solo se LEE `por_eventos`, del módulo de Portería: ni se escribe ni se
+ * toca su esquema.
+ */
+async function tieneIngresoPorteria(asistenciaId) {
+  const [[r]] = await db.query(
+    `SELECT EXISTS(SELECT 1 FROM por_eventos
+                    WHERE asistencia_id = ?
+                      AND sentido = 'INGRESO'
+                      AND anulado = 0) AS hay`,
+    [asistenciaId]
+  )
+  return !!r.hay
+}
+
+/**
  * ¿La velación de la asistencia ya terminó?
  *
  * Cada formato cierra con su propia palabra —el R-22 de sala en FINALIZADO, el
@@ -1082,6 +1141,20 @@ async function cambiarEstado(req, res, next) {
         falta_velacion: true,
       })
 
+    // Salir de ASISTENCIA sin ingreso de portería deja el caso sin el único
+    // registro de a qué hora llegó el Ser Querido, y nadie lo puede
+    // reconstruir después. Es el botón «Avanzar a PRESERVACION», una de las dos
+    // puertas: la otra es el cierre de la última etapa en guardarEtapa, y
+    // cerrar solo esta dejaría el control con un agujero.
+    // 409 y no 400 por lo mismo que la velación: no es una petición mal armada,
+    // es un requisito del proceso que todavía no se cumplió, y la bandera deja
+    // que la pantalla lo muestre como requisito pendiente en vez de como error.
+    if (nuevoEstado === 'PRESERVACION' && !(await tieneIngresoPorteria(id)))
+      return res.status(409).json({
+        mensaje: 'Solo puede avanzar cuando el Ser Querido tenga ingreso registrado en portería.',
+        falta_ingreso_porteria: true,
+      })
+
     const pendientes = await etapasPendientesPara(id, asistencia.estado)
     if (pendientes.length) {
       const nombres = pendientes.map(e => ETIQUETA_ETAPA[e] || e).join(', ')
@@ -1331,6 +1404,15 @@ async function guardarEtapa(req, res, next) {
       // El mismo criterio que el avance manual, para que no se salte por aquí.
       if (transicion?.siguiente === 'SALA' && !(await tieneVelacion(id))) puedeAvanzar = false
 
+      // Cerrar la última etapa de ASISTENCIA empuja a preservación; sin
+      // ingreso de portería, no. Es la segunda puerta y la que más se usa: el
+      // caso avanza solo, sin que nadie apriete nada, así que cerrar solo el
+      // avance manual habría dejado el control sin efecto en la práctica.
+      // Acá no se responde error, a propósito y como la velación: la etapa se
+      // guarda y se cierra igual —el asistente ya la diligenció y perder eso
+      // sería peor—, lo único que no ocurre es el avance de estado.
+      if (transicion?.siguiente === 'PRESERVACION' && !(await tieneIngresoPorteria(id))) puedeAvanzar = false
+
       if (esDelEstadoActual && puedeAvanzar && transicion && estadosPorRol.includes(estadoActual) && transicion.roles.includes(rol)) {
         if (estadoActual === 'ASISTENCIA')
           await registrarDesinfeccionNoAplica(id, asist[0], usuario)
@@ -1501,7 +1583,7 @@ async function avanzarPorEvento(asistenciaId, destino, { usuario, nombre, coment
   }
 }
 
-module.exports = { ordenServicioErp, r34DeLaAsistencia, ingresoPorteria, salidasPorteria, listar, resumen, obtener, rolDelConductor, tieneVelacion, obtenerHistorial, obtenerEtapa, crear, asignarActores, cambiarEstado, guardarEtapa, aprobar, agregarNota, desistir, avanzarPorEvento,
+module.exports = { ordenServicioErp, r34DeLaAsistencia, ingresoPorteria, salidasPorteria, listar, resumen, obtener, rolDelConductor, tieneVelacion, tieneIngresoPorteria, obtenerHistorial, obtenerEtapa, crear, asignarActores, cambiarEstado, guardarEtapa, aprobar, agregarNota, desistir, avanzarPorEvento,
   // Se exportan para probarlos: de ellos depende que un caso pueda avanzar, y
   // equivocarse deja a alguien pidiendo un formato que no puede llenar.
   hayVehiculoQueDesinfectar, requisitosEfectivos,
