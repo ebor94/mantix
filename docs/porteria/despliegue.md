@@ -10,6 +10,7 @@ Crear dos grupos de seguridad (nombres sugeridos; si se usan otros, ponerlos en 
 
 - `Porteria-Guardas`: guardas de las casetas.
 - `Porteria-Admin`: quienes administran motivos, proveedores y consultan reportes.
+- `Porteria-Conductores` (opcional): quienes solo conducen y deben salir en la lista de conductores sin tener permisos en H360.
 
 Agregar los usuarios del piloto. El rol se decide por el CN exacto del grupo y solo con la pertenencia directa (`memberOf` del usuario): un usuario que entra a `Porteria-Guardas` a través de otro grupo anidado no cuenta; hay que agregarlo directamente. Un usuario en los dos grupos entra como administrador. Los miembros del grupo de administración general que ya usa Mantix (`LDAP_GROUP_ADMIN`) también entran a Portería como administradores, sin estar en `Porteria-Admin`.
 
@@ -95,7 +96,10 @@ PORTERIA_JWT_SECRET=<48+ caracteres aleatorios, distinto de JWT_SECRET, IDENTIDA
 PORTERIA_JWT_EXPIRES=12h
 LDAP_GROUP_PORTERIA_GUARDA=Porteria-Guardas
 LDAP_GROUP_PORTERIA_ADMIN=Porteria-Admin
+LDAP_GROUP_PORTERIA_CONDUCTOR=Porteria-Conductores
 ```
+
+`LDAP_GROUP_PORTERIA_CONDUCTOR` es opcional. La lista de conductores son los miembros directos y activos de `LDAP_GROUP_ASIST_TANATOLOGO`, `LDAP_GROUP_ASISTENTE` (los de H360) y de este grupo, que sirve para quien solo conduce y no debe tener permisos en H360. Un conductor nuevo aparece en la lista en máximo 10 minutos (o al reiniciar).
 
 Generar el secreto con `node -e "console.log(require('crypto').randomBytes(36).toString('base64url'))"`.
 

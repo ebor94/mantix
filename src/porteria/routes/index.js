@@ -4,7 +4,7 @@
 const express = require('express');
 const logger = require('../../utils/logger');
 const ldapService = require('../../h360/services/ldap.service');
-const { leerEntorno } = require('../config/entorno');
+const { leerEntorno, gruposConductores } = require('../config/entorno');
 const { crearBdPerezosa } = require('../db');
 const apiCodigo = require('../middleware/apiCodigo');
 const { porteriaErrorHandler } = require('../middleware/errorHandler');
@@ -80,7 +80,7 @@ const real = crearRouterPorteria({
   directorio: ldapService,
   conductores: crearConductores({
     listarMiembrosGrupo: ldapService.listarMiembrosGrupo,
-    grupos: () => [process.env.LDAP_GROUP_ASIST_TANATOLOGO, process.env.LDAP_GROUP_ASISTENTE],
+    grupos: () => gruposConductores(),
     log: logger,
   }),
 });

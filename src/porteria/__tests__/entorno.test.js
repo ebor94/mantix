@@ -1,5 +1,5 @@
 // src/porteria/__tests__/entorno.test.js
-const { leerEntorno, leerConexion } = require('../config/entorno');
+const { leerEntorno, leerConexion, gruposConductores } = require('../config/entorno');
 
 const base = () => ({
   DB_HOST: 'h', DB_USER: 'u', DB_PASSWORD: 'p',
@@ -81,5 +81,19 @@ describe('leerEntorno', () => {
     const r = leerEntorno({ ...base(), PORTERIA_JWT_SECRET: 'corto' });
     expect(r.ok).toBe(true);
     expect(r.advertencia).toBe('PORTERIA_JWT_SECRET tiene menos de 32 caracteres');
+  });
+});
+
+describe('gruposConductores', () => {
+  test('junta los dos grupos de H360 y el grupo propio de conductores de Portería, sin vacíos', () => {
+    expect(gruposConductores({
+      LDAP_GROUP_ASIST_TANATOLOGO: 'Tanatologos', LDAP_GROUP_ASISTENTE: ' Asistentes ', LDAP_GROUP_PORTERIA_CONDUCTOR: 'Porteria-Conductores',
+    })).toEqual(['Tanatologos', 'Asistentes', 'Porteria-Conductores']);
+  });
+
+  test('el grupo de conductores es opcional', () => {
+    expect(gruposConductores({ LDAP_GROUP_ASIST_TANATOLOGO: 'Tanatologos', LDAP_GROUP_ASISTENTE: 'Asistentes', LDAP_GROUP_PORTERIA_CONDUCTOR: '  ' }))
+      .toEqual(['Tanatologos', 'Asistentes']);
+    expect(gruposConductores({})).toEqual([]);
   });
 });

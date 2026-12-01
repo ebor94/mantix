@@ -56,4 +56,14 @@ function leerEntorno(env = process.env) {
   };
 }
 
-module.exports = { leerEntorno, leerConexion };
+/**
+ * Grupos del AD cuyos miembros son conductores: los dos de H360 y, opcional, uno propio de Portería
+ * para quien solo conduce (así no recibe permisos de H360).
+ */
+function gruposConductores(env = process.env) {
+  return ['LDAP_GROUP_ASIST_TANATOLOGO', 'LDAP_GROUP_ASISTENTE', 'LDAP_GROUP_PORTERIA_CONDUCTOR']
+    .map((n) => recortada(env[n]))
+    .filter(Boolean);
+}
+
+module.exports = { leerEntorno, leerConexion, gruposConductores };

@@ -152,7 +152,7 @@ paths:
   /api/porteria/v1/catalogos/vehiculos-propios:
     get: { tags: [Portería], summary: POR-CAT-002 · Buscar vehículos de la empresa (también los inactivos en H360, después de los activos; cada uno trae activo, inactivo_motivo e inactivo_desde), parameters: [{ $ref: '#/components/parameters/Q' }], responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } } }
   /api/porteria/v1/catalogos/conductores:
-    get: { tags: [Portería], summary: POR-CAT-003 · Conductores (grupos del AD), responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } } }
+    get: { tags: [Portería], summary: POR-CAT-003 · Conductores (miembros de LDAP_GROUP_ASIST_TANATOLOGO, LDAP_GROUP_ASISTENTE y LDAP_GROUP_PORTERIA_CONDUCTOR), responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } } }
   /api/porteria/v1/catalogos/asistencias:
     get: { tags: [Portería], summary: POR-CAT-004 · Buscar asistencias abiertas (NUEVO, ASISTENCIA) o, con para=TRASLADO, en ENCOFRADO, ENCUENTRO o SALA, parameters: [{ $ref: '#/components/parameters/Q' }, { name: para, in: query, required: false, schema: { type: string, enum: [TRASLADO] } }], responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } } }
   /api/porteria/v1/catalogos/exequias:
