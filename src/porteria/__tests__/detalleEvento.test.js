@@ -15,6 +15,9 @@ const MOTIVOS = {
     aplica_propio: false, aplica_proveedor_asistencia: true, aplica_proveedor: true, aplica_ingreso: true, aplica_salida: true },
   6: { id: 6, codigo: 'TRASLADO_SERES_QUERIDOS', nombre: 'Traslado de seres queridos', tipo_referencia: 'TRASLADO', referencia_obligatoria: true, activo: true,
     aplica_propio: true, aplica_proveedor_asistencia: true, aplica_proveedor: false, aplica_ingreso: true, aplica_salida: true },
+  7: { id: 7, codigo: 'MASCOTAS', nombre: 'Mascotas', tipo_referencia: 'TEXTO', referencia_obligatoria: false, activo: true,
+    opciones: ['Incineración colectiva', 'Cremación'],
+    aplica_propio: true, aplica_proveedor_asistencia: false, aplica_proveedor: false, aplica_ingreso: true, aplica_salida: true },
   5: { id: 5, codigo: 'VIEJO', nombre: 'Viejo', tipo_referencia: 'NINGUNA', referencia_obligatoria: false, activo: false,
     aplica_propio: true, aplica_proveedor_asistencia: true, aplica_proveedor: true, aplica_ingreso: true, aplica_salida: true },
 };
@@ -52,6 +55,13 @@ describe('leerEntradaRegistro', () => {
     expect(errorSync(() => leerEntradaRegistro({ ...valida, destino_texto: 'x'.repeat(151) }))).toMatchObject({ statusCode: 400 });
     expect(errorSync(() => leerEntradaRegistro({ ...valida, destino_sede_id: 'x' }))).toMatchObject({ statusCode: 400 });
     expect(leerCambiosCorreccion({ destino_texto: 'Ocaña' })).toEqual({ destino_texto: 'Ocaña' });
+  });
+
+  test('opción: texto recortado y corregible', () => {
+    expect(leerEntradaRegistro(valida).opcion).toBeNull();
+    expect(leerEntradaRegistro({ ...valida, opcion: ' Cremación ' }).opcion).toBe('Cremación');
+    expect(errorSync(() => leerEntradaRegistro({ ...valida, opcion: 'x'.repeat(61) }))).toMatchObject({ statusCode: 400 });
+    expect(leerCambiosCorreccion({ opcion: 'Cremación' })).toEqual({ opcion: 'Cremación' });
   });
 
   test('normaliza placa y números, booleanos por defecto en false', () => {
@@ -109,7 +119,7 @@ describe('resolver', () => {
       columnas: {
         motivo_id: 1, asistencia_id: null, exequia_id: null, referencia_texto: null, referencia_snapshot: null,
         conductor_usuario: 'jperez', conductor_nombre: 'Juan Pérez', conductor_documento: null, conductor_otro: false,
-        empresa: null, kilometraje: 100, observaciones: 'ok',
+        empresa: null, kilometraje: 100, observaciones: 'ok', opcion: null,
       },
     });
   });
@@ -177,6 +187,21 @@ describe('resolver', () => {
     });
   });
 
+  test('opción: obligatoria si el motivo tiene opciones y debe ser una de ellas', async () => {
+    const { r } = resolutor();
+    for (const [opcion, message] of [[null, 'Elige una opción'], ['Entierro', 'La opción no es válida']]) {
+      expect(await errorDe(() => r.resolver(propio({ motivo_id: 7, opcion })))).toMatchObject({ statusCode: 422, motivo: 'VALIDACION', message });
+    }
+    const { columnas } = await r.resolver(propio({ motivo_id: 7, opcion: 'Cremación', referencia_texto: 'Firulais' }));
+    expect(columnas).toMatchObject({ opcion: 'Cremación', referencia_texto: 'Firulais' });
+  });
+
+  test('opción: un motivo sin opciones la ignora', async () => {
+    const { r } = resolutor();
+    const { columnas } = await r.resolver(propio({ opcion: 'Cremación' }));
+    expect(columnas.opcion).toBeNull();
+  });
+
   test('exequia: vigente y con snapshot', async () => {
     const { r } = resolutor();
     expect(await errorDe(() => r.resolver(propio({ motivo_id: 3, exequia_id: 21 })))).toMatchObject({ message: 'La exequia no existe o ya terminó' });
@@ -228,10 +253,10 @@ describe('resolver', () => {
     const datos = {
       motivo_id: 2, asistencia_id: 11, exequia_id: null, referencia_texto: null, referencia_snapshot: { codigo: 'VIEJA' },
       conductor_usuario: 'retirado', conductor_nombre: 'Retirado', conductor_documento: null, conductor_otro: false, empresa: null,
-      kilometraje: 7, observaciones: null,
+      kilometraje: 7, observaciones: null, opcion: 'Vieja',
     };
     const { columnas } = await r.resolver({ tipo: 'PROPIO', sentido: 'SALIDA', datos, conservar: { referencia: true, conductor: true } });
-    expect(columnas).toMatchObject({ asistencia_id: 11, referencia_snapshot: { codigo: 'VIEJA' }, conductor_usuario: 'retirado', kilometraje: 7 });
+    expect(columnas).toMatchObject({ opcion: 'Vieja', asistencia_id: 11, referencia_snapshot: { codigo: 'VIEJA' }, conductor_usuario: 'retirado', kilometraje: 7 });
     expect(h360.obtenerAsistenciaVigente).not.toHaveBeenCalled();
     expect(conductores.buscar).not.toHaveBeenCalled();
   });

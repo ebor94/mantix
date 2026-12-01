@@ -30,6 +30,7 @@ components:
         aplica_salida: { type: boolean }
         tipo_referencia: { type: string, enum: [NINGUNA, ASISTENCIA, EXEQUIA, TEXTO, TRASLADO] }
         referencia_obligatoria: { type: boolean }
+        opciones: { type: array, nullable: true, maxItems: 10, items: { type: string, maxLength: 60 }, description: 'Si tiene 2 o más, el guarda debe elegir una al registrar (p. ej. Incineración colectiva / Cremación). Lista vacía o null: sin opciones.' }
         orden: { type: integer, minimum: 0, maximum: 9999 }
         activo: { type: boolean }
         en_uso: { type: boolean, readOnly: true }
@@ -49,6 +50,7 @@ components:
         aplica_salida: { type: boolean, default: true }
         tipo_referencia: { type: string, enum: [NINGUNA, ASISTENCIA, EXEQUIA, TEXTO, TRASLADO], default: NINGUNA }
         referencia_obligatoria: { type: boolean, default: false, description: No puede ser true con tipo_referencia NINGUNA }
+        opciones: { type: array, nullable: true, maxItems: 10, items: { type: string, maxLength: 60 }, description: 'Si tiene 2 o más, el guarda debe elegir una al registrar (p. ej. Incineración colectiva / Cremación). Lista vacía o null: sin opciones.' }
         orden: { type: integer, minimum: 0, maximum: 9999, default: 0 }
         activo: { type: boolean, default: true }
       description: Debe marcar al menos un tipo de vehículo (aplica_propio, aplica_proveedor_asistencia, aplica_proveedor) y un sentido.
@@ -66,6 +68,7 @@ components:
         aplica_salida: { type: boolean }
         tipo_referencia: { type: string, enum: [NINGUNA, ASISTENCIA, EXEQUIA, TEXTO, TRASLADO] }
         referencia_obligatoria: { type: boolean }
+        opciones: { type: array, nullable: true, maxItems: 10, items: { type: string, maxLength: 60 }, description: 'Si tiene 2 o más, el guarda debe elegir una al registrar (p. ej. Incineración colectiva / Cremación). Lista vacía o null: sin opciones.' }
         orden: { type: integer, minimum: 0, maximum: 9999 }
         activo: { type: boolean }
     EventoCambios:
@@ -79,6 +82,7 @@ components:
         referencia_texto: { type: string, maxLength: 255, nullable: true }
         destino_sede_id: { type: integer, minimum: 1, nullable: true, description: 'Motivo TRASLADO: sede de destino (tiene prioridad sobre destino_texto)' }
         destino_texto: { type: string, maxLength: 150, nullable: true, description: 'Motivo TRASLADO: destino escrito cuando no es una sede' }
+        opcion: { type: string, maxLength: 60, nullable: true, description: 'Una de las opciones del motivo; obligatoria si el motivo tiene opciones' }
         conductor_usuario: { type: string, maxLength: 100, nullable: true }
         conductor_nombre: { type: string, maxLength: 150, nullable: true }
         conductor_documento: { type: string, maxLength: 30, nullable: true }
@@ -186,6 +190,7 @@ paths:
                 referencia_texto: { type: string }
                 destino_sede_id: { type: integer }
                 destino_texto: { type: string }
+                opcion: { type: string }
                 conductor_usuario: { type: string }
                 conductor_otro: { type: boolean }
                 conductor_nombre: { type: string }

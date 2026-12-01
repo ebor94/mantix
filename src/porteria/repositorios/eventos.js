@@ -8,13 +8,13 @@ const ER_NO_REFERENCED_ROW = 1452;
 const COLUMNAS_EVENTO = `e.id, e.sede_id, e.sentido, e.tipo_vehiculo, e.placa, e.vehiculo_id, e.vehiculo_externo_id,
   e.conductor_usuario, e.conductor_nombre, e.conductor_documento, e.conductor_otro, e.empresa,
   e.motivo_id, m.codigo AS motivo_codigo, m.nombre AS motivo_nombre,
-  e.asistencia_id, e.exequia_id, e.referencia_texto, e.referencia_snapshot, e.evento_par_id, e.kilometraje,
+  e.asistencia_id, e.exequia_id, e.referencia_texto, e.referencia_snapshot, e.opcion, e.evento_par_id, e.kilometraje,
   e.observaciones, e.inconsistente, e.inconsistencia_tipo, e.registrado_at, e.registrado_por,
   e.corregido_at, e.corregido_por, e.anulado, e.anulado_por, e.anulado_at, e.anulado_motivo`;
 const FROM_EVENTO = 'FROM por_eventos e JOIN por_motivos m ON m.id = e.motivo_id';
 
 const EDITABLES = [
-  'motivo_id', 'asistencia_id', 'exequia_id', 'referencia_texto', 'referencia_snapshot',
+  'motivo_id', 'asistencia_id', 'exequia_id', 'referencia_texto', 'referencia_snapshot', 'opcion',
   'conductor_usuario', 'conductor_nombre', 'conductor_documento', 'conductor_otro', 'empresa',
   'kilometraje', 'observaciones',
 ];

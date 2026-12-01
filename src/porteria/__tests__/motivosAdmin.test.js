@@ -8,7 +8,7 @@ test('un motivo nuevo toma valores por defecto y normaliza el código', () => {
   expect(leerMotivo(nuevo, { nuevo: true })).toEqual({
     codigo: 'LAVADO_EXT', nombre: 'Lavado externo', descripcion: null,
     aplica_propio: true, aplica_proveedor_asistencia: false, aplica_proveedor: false,
-    aplica_ingreso: true, aplica_salida: true, tipo_referencia: 'NINGUNA', referencia_obligatoria: false, orden: 0, activo: true,
+    aplica_ingreso: true, aplica_salida: true, tipo_referencia: 'NINGUNA', referencia_obligatoria: false, opciones: null, orden: 0, activo: true,
   });
 });
 
@@ -29,6 +29,12 @@ test.each([
   [{ ...nuevo, aplica_propio: false }, 'Marca al menos un tipo de vehículo'],
   [{ ...nuevo, aplica_ingreso: false, aplica_salida: false }, 'Marca al menos un sentido'],
   [{ ...nuevo, referencia_obligatoria: true }, 'Un motivo sin referencia no puede exigirla'],
+  [{ ...nuevo, opciones: 'Cremación' }, 'Opciones inválidas'],
+  [{ ...nuevo, opciones: ['Cremación', 3] }, 'Opciones inválidas'],
+  [{ ...nuevo, opciones: ['Cremación', ' '] }, 'Escribe al menos 2 opciones'],
+  [{ ...nuevo, opciones: ['Cremación', 'cremación '] }, 'Las opciones se repiten'],
+  [{ ...nuevo, opciones: ['Cremación', 'x'.repeat(61)] }, 'Una opción es demasiado larga'],
+  [{ ...nuevo, opciones: Array.from({ length: 11 }, (_, i) => `Op ${i}`) }, 'Máximo 10 opciones'],
   [null, 'Datos inválidos'],
 ])('nuevo %j → 400 %s', (body, message) => {
   expect(errorDe(() => leerMotivo(body, { nuevo: true }))).toMatchObject({ statusCode: 400, motivo: 'VALIDACION', message });
@@ -39,4 +45,11 @@ test('en una edición el código no se cambia y debe haber cambios', () => {
     statusCode: 400, message: 'El código no se cambia: crea otro motivo',
   });
   expect(errorDe(() => leerMotivo({}, { nuevo: false }))).toMatchObject({ statusCode: 400, message: 'No hay cambios' });
+});
+
+test('opciones: se recortan, se quitan las vacías y una lista vacía queda en null', () => {
+  expect(leerMotivo({ opciones: [' Incineración colectiva ', '', 'Cremación'] }, { nuevo: false }))
+    .toEqual({ opciones: ['Incineración colectiva', 'Cremación'] });
+  expect(leerMotivo({ opciones: [] }, { nuevo: false })).toEqual({ opciones: null });
+  expect(leerMotivo({ opciones: null }, { nuevo: false })).toEqual({ opciones: null });
 });

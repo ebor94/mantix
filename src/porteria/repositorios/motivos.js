@@ -9,7 +9,15 @@ const COLUMNA_TIPO = {
 };
 const COLUMNA_SENTIDO = { INGRESO: 'aplica_ingreso', SALIDA: 'aplica_salida' };
 
+/** La columna JSON llega como texto o ya interpretada según el driver. */
+const opcionesDe = (v) => {
+  const lista = typeof v === 'string' ? JSON.parse(v) : v;
+  return Array.isArray(lista) && lista.length ? lista : null;
+};
+
 const BOOLEANAS = ['activo', 'referencia_obligatoria', 'aplica_propio', 'aplica_proveedor_asistencia', 'aplica_proveedor', 'aplica_ingreso', 'aplica_salida'];
+
+const valorColumna = (c, v) => (c === 'opciones' && v ? JSON.stringify(v) : v);
 
 /** ¿El motivo aplica a ese tipo de vehículo y sentido? (motivo tal como lo devuelve `obtener`). */
 function aplica(motivo, tipoVehiculo, sentido) {
@@ -20,12 +28,12 @@ function aplica(motivo, tipoVehiculo, sentido) {
 
 const EDITABLES_ADMIN = [
   'nombre', 'descripcion', 'aplica_propio', 'aplica_proveedor_asistencia', 'aplica_proveedor',
-  'aplica_ingreso', 'aplica_salida', 'tipo_referencia', 'referencia_obligatoria', 'orden', 'activo',
+  'aplica_ingreso', 'aplica_salida', 'tipo_referencia', 'referencia_obligatoria', 'opciones', 'orden', 'activo',
 ];
 const COLUMNAS_ADMIN = `m.id, m.codigo, m.nombre, m.descripcion, m.aplica_propio, m.aplica_proveedor_asistencia,
-  m.aplica_proveedor, m.aplica_ingreso, m.aplica_salida, m.tipo_referencia, m.referencia_obligatoria, m.orden, m.activo,
+  m.aplica_proveedor, m.aplica_ingreso, m.aplica_salida, m.tipo_referencia, m.referencia_obligatoria, m.opciones, m.orden, m.activo,
   m.updated_at, m.updated_by, EXISTS (SELECT 1 FROM por_eventos e WHERE e.motivo_id = m.id) AS en_uso`;
-const motivoAdmin = (f) => ({ ...f, ...Object.fromEntries([...BOOLEANAS, 'en_uso'].map((c) => [c, Number(f[c]) === 1])) });
+const motivoAdmin = (f) => ({ ...f, opciones: opcionesDe(f.opciones), ...Object.fromEntries([...BOOLEANAS, 'en_uso'].map((c) => [c, Number(f[c]) === 1])) });
 const ER_ROW_IS_REFERENCED_2 = 1451;
 
 async function listarParaAdmin(ejecutor) {
@@ -45,7 +53,7 @@ async function insertarMotivo(conn, datos, usuario) {
   try {
     const [r] = await conn.query(
       `INSERT INTO por_motivos (${columnas.join(', ')}, updated_by) VALUES (?)`,
-      [[...columnas.map((c) => datos[c]), usuario]],
+      [[...columnas.map((c) => valorColumna(c, datos[c])), usuario]],
     );
     return r.insertId;
   } catch (err) {
@@ -59,7 +67,7 @@ async function actualizarMotivo(conn, id, cambios, usuario) {
   if (columnas.length === 0) return;
   await conn.query(
     `UPDATE por_motivos SET ${columnas.map((c) => `${c} = ?`).join(', ')}, updated_by = ? WHERE id = ?`,
-    [...columnas.map((c) => cambios[c]), usuario, id],
+    [...columnas.map((c) => valorColumna(c, cambios[c])), usuario, id],
   );
 }
 
@@ -88,21 +96,21 @@ function crearRepositorioMotivos(bd) {
       condiciones.push(`${COLUMNA_SENTIDO[sentido]} = 1`);
     }
     const [filas] = await bd.obtener().query(
-      `SELECT id, codigo, nombre, descripcion, tipo_referencia, referencia_obligatoria
+      `SELECT id, codigo, nombre, descripcion, tipo_referencia, referencia_obligatoria, opciones
          FROM por_motivos WHERE ${condiciones.join(' AND ')} ORDER BY orden, nombre`,
     );
-    return filas.map((m) => ({ ...m, referencia_obligatoria: m.referencia_obligatoria === 1 }));
+    return filas.map((m) => ({ ...m, referencia_obligatoria: m.referencia_obligatoria === 1, opciones: opcionesDe(m.opciones) }));
   }
 
   async function obtener(id) {
     const [[fila]] = await bd.obtener().query(
-      `SELECT id, codigo, nombre, descripcion, tipo_referencia, referencia_obligatoria, activo,
+      `SELECT id, codigo, nombre, descripcion, tipo_referencia, referencia_obligatoria, opciones, activo,
               aplica_propio, aplica_proveedor_asistencia, aplica_proveedor, aplica_ingreso, aplica_salida
          FROM por_motivos WHERE id = ?`,
       [id],
     );
     if (!fila) return null;
-    return { ...fila, ...Object.fromEntries(BOOLEANAS.map((c) => [c, fila[c] === 1])) };
+    return { ...fila, opciones: opcionesDe(fila.opciones), ...Object.fromEntries(BOOLEANAS.map((c) => [c, fila[c] === 1])) };
   }
 
   return { listarActivos, obtener };

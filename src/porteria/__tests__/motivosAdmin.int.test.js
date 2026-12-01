@@ -90,3 +90,13 @@ test('listar incluye inactivos, en orden', async () => {
   const ordenes = lista.map((m) => m.orden);
   expect([...ordenes].sort((a, b) => a - b)).toEqual(ordenes);
 });
+
+test('opciones: se guardan como lista, se quitan con una lista vacía y se auditan', async () => {
+  const m = await servicio.crear({ codigo: 'T4_OPC', nombre: 'Mascotas', aplica_propio: true, activo: false }, admin, ctx);
+  expect(m.opciones).toBeNull();
+  const con = await servicio.actualizar(m.id, { opciones: ['Incineración colectiva', 'Cremación'] }, admin, ctx);
+  expect(con.opciones).toEqual(['Incineración colectiva', 'Cremación']);
+  const [, cambio] = await auditoria(m.id);
+  expect(cambio.despues.opciones).toEqual(['Incineración colectiva', 'Cremación']);
+  expect((await servicio.actualizar(m.id, { opciones: [] }, admin, ctx)).opciones).toBeNull();
+});

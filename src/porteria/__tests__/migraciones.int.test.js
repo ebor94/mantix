@@ -9,7 +9,7 @@ test('las migraciones quedan registradas y un segundo intento no aplica nada', a
   const [filas] = await conn.query('SELECT nombre FROM por_migraciones ORDER BY nombre');
   expect(filas.map((f) => f.nombre)).toEqual([
     '001_esquema.sql', '002_seed_motivos.sql', '003_vista_movimientos.sql', '004_estado_provisional.sql', '005_siembra_y_otra_sede.sql', '006_sede_sembrada.sql', '007_admin_e_idempotencia.sql',
-    '008_traslado_seres_queridos.sql',
+    '008_traslado_seres_queridos.sql', '009_opciones_motivo.sql',
   ]);
   expect(await aplicarMigraciones(conn)).toEqual([]);
 });
@@ -35,6 +35,17 @@ test('la vista expone el destino del traslado', async () => {
     [motivo.id, JSON.stringify({ tipo: 'TRASLADO', codigo: 'H360-30', destino_sede_id: null, destino: 'Cementerio Central' })]);
   const [[fila]] = await conn.query("SELECT referencia_codigo, destino FROM v_por_movimientos WHERE placa = 'TRA902'");
   expect(fila).toEqual({ referencia_codigo: 'H360-30', destino: 'Cementerio Central' });
+});
+
+test('009: los motivos existentes quedan sin opciones y la vista expone la opción elegida', async () => {
+  const [[{ conOpciones }]] = await conn.query("SELECT COUNT(*) AS conOpciones FROM por_motivos WHERE updated_by = 'seed' AND opciones IS NOT NULL");
+  expect(conOpciones).toBe(0);
+  const [[motivo]] = await conn.query("SELECT id FROM por_motivos WHERE codigo = 'TANQUEO'");
+  await conn.query(
+    `INSERT INTO por_eventos (sede_id, sentido, tipo_vehiculo, placa, conductor_nombre, motivo_id, opcion, registrado_at, registrado_por)
+     VALUES (902, 'SALIDA', 'PROPIO', 'OPC902', 'Juan', ?, 'Cremación', '2026-10-30 08:00:00', 'guarda1')`, [motivo.id]);
+  const [[fila]] = await conn.query("SELECT motivo_nombre, opcion FROM v_por_movimientos WHERE placa = 'OPC902'");
+  expect(fila).toEqual({ motivo_nombre: 'Tanqueo', opcion: 'Cremación' });
 });
 
 test('el seed crea los 12 motivos con su configuración', async () => {

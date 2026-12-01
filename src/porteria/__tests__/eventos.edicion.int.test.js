@@ -30,6 +30,10 @@ beforeAll(async () => {
   await conn.query("INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo) VALUES (2601, 'E6P001', 'F', 'F', 'CARROZA', 1), (2602, 'E6P002', 'F', 'F', 'CARROZA', 1), (2603, 'E6P003', 'F', 'F', 'CARROZA', 1), (2604, 'E6P004', 'F', 'F', 'CARROZA', 1), (2605, 'E6P005', 'F', 'F', 'CARROZA', 1)");
   await conn.query("INSERT INTO asistencias (id, codigo, nombre_ser_querido, contrato, estado) VALUES (2601, 'H360-E6-2601', 'Luis', 'C-6', 'NUEVO'), (2602, 'H360-E6-2602', 'Marta', 'C-7', 'SALA')");
   await conn.query("INSERT INTO sedes (id, codigo, nombre, ciudad, activo) VALUES (2602, 'E6N', 'Sede E6 Norte', 'Cúcuta', 1)");
+  await conn.query("DELETE FROM por_motivos WHERE codigo = 'E6_MASCOTAS'");
+  await conn.query(
+    `INSERT INTO por_motivos (codigo, nombre, aplica_propio, aplica_proveedor, tipo_referencia, referencia_obligatoria, opciones, orden, updated_by)
+     VALUES ('E6_MASCOTAS', 'Mascotas E6', 1, 1, 'TEXTO', 0, ?, 999, 'prueba')`, [JSON.stringify(['Incineración colectiva', 'Cremación'])]);
   const [motivos] = await conn.query('SELECT id, codigo FROM por_motivos');
   for (const { id, codigo } of motivos) m[codigo] = id;
   const conductores = { buscar: async (u) => ({ conductor: u === 'jperez' ? { usuario: 'jperez', nombre: 'Juan Pérez' } : null, listaCompleta: true }) };
@@ -48,6 +52,8 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
+  await conn.query("DELETE e FROM por_eventos e JOIN por_motivos m ON m.id = e.motivo_id WHERE m.codigo = 'E6_MASCOTAS'");
+  await conn.query("DELETE FROM por_motivos WHERE codigo = 'E6_MASCOTAS'");
   await bd.cerrar();
   await conn.end();
 });
@@ -65,6 +71,21 @@ describe('traslado de seres queridos', () => {
     expect(await errorDe(eventos.corregir(r.id, { asistencia_id: 2601 }, guarda1))).toMatchObject({
       statusCode: 422, message: 'La asistencia no está en encofrado, encuentro ni velación',
     });
+  });
+});
+
+describe('motivo con opciones', () => {
+  test('exige una de las opciones, la guarda, la conserva al corregir otro dato y la cambia', async () => {
+    const ingreso = (extra) => ({
+      sentido: 'INGRESO', placa: 'E6X006', tipo_vehiculo: 'PROVEEDOR', motivo_id: m.E6_MASCOTAS, referencia_texto: 'Firulais',
+      empresa: 'Vet', conductor_nombre: 'Ana', conductor_documento: '1', ...extra,
+    });
+    expect(await errorDe(eventos.registrar(ingreso({}), guarda1))).toMatchObject({ statusCode: 422, message: 'Elige una opción' });
+    const r = await eventos.registrar(ingreso({ opcion: 'Cremación' }), guarda1);
+    expect(r).toMatchObject({ opcion: 'Cremación', referencia_texto: 'Firulais' });
+    expect((await eventos.corregir(r.id, { observaciones: 'ok' }, guarda1)).opcion).toBe('Cremación');
+    expect((await eventos.corregir(r.id, { opcion: 'Incineración colectiva' }, guarda1)).opcion).toBe('Incineración colectiva');
+    expect(await errorDe(eventos.corregir(r.id, { opcion: 'Entierro' }, guarda1))).toMatchObject({ statusCode: 422, message: 'La opción no es válida' });
   });
 });
 

@@ -29,8 +29,8 @@ test('filtra por tipo de vehículo y sentido, en orden', async () => {
 
 test('devuelve la referencia que exige cada motivo', async () => {
   const [otro] = (await motivos.listarActivos({ tipoVehiculo: 'PROVEEDOR' })).filter((m) => m.codigo === 'OTRO');
-  expect(otro).toMatchObject({ nombre: 'Otro', tipo_referencia: 'TEXTO', referencia_obligatoria: true });
-  expect(Object.keys(otro).sort()).toEqual(['codigo', 'descripcion', 'id', 'nombre', 'referencia_obligatoria', 'tipo_referencia']);
+  expect(otro).toMatchObject({ nombre: 'Otro', tipo_referencia: 'TEXTO', referencia_obligatoria: true, opciones: null });
+  expect(Object.keys(otro).sort()).toEqual(['codigo', 'descripcion', 'id', 'nombre', 'opciones', 'referencia_obligatoria', 'tipo_referencia']);
 });
 
 test('omite los inactivos', async () => {

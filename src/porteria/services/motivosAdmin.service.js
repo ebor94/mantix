@@ -17,8 +17,23 @@ const SENTIDOS = ['aplica_ingreso', 'aplica_salida'];
 const BOOLEANOS = [...TIPOS, ...SENTIDOS, 'referencia_obligatoria', 'activo'];
 const POR_DEFECTO = {
   descripcion: null, aplica_propio: false, aplica_proveedor_asistencia: false, aplica_proveedor: false,
-  aplica_ingreso: true, aplica_salida: true, tipo_referencia: 'NINGUNA', referencia_obligatoria: false, orden: 0, activo: true,
+  aplica_ingreso: true, aplica_salida: true, tipo_referencia: 'NINGUNA', referencia_obligatoria: false, opciones: null, orden: 0, activo: true,
 };
+const MAX_OPCIONES = 10;
+const MAX_LARGO_OPCION = 60;
+
+/** Opciones entre las que el guarda elige al usar el motivo: textos recortados, sin vacíos ni repetidos; ninguna → null. */
+function leerOpciones(valor) {
+  if (valor === null) return null;
+  if (!Array.isArray(valor) || valor.some((o) => typeof o !== 'string')) throw invalido('Opciones inválidas');
+  const opciones = valor.map((o) => o.trim()).filter(Boolean);
+  if (opciones.length === 0) return null;
+  if (opciones.length < 2) throw invalido('Escribe al menos 2 opciones');
+  if (opciones.length > MAX_OPCIONES) throw invalido(`Máximo ${MAX_OPCIONES} opciones`);
+  if (opciones.some((o) => o.length > MAX_LARGO_OPCION)) throw invalido('Una opción es demasiado larga');
+  if (new Set(opciones.map((o) => o.toLocaleLowerCase('es'))).size !== opciones.length) throw invalido('Las opciones se repiten');
+  return opciones;
+}
 
 /** Reglas sobre el motivo completo (el guardado más los cambios). */
 function validarCombinacion(m) {
@@ -59,6 +74,7 @@ function leerMotivo(body, { nuevo }) {
     if (!repo.TIPOS_REFERENCIA.includes(body.tipo_referencia)) throw invalido('Tipo de referencia inválido');
     datos.tipo_referencia = body.tipo_referencia;
   }
+  if ('opciones' in body) datos.opciones = leerOpciones(body.opciones);
   if ('orden' in body) {
     if (!Number.isInteger(body.orden) || body.orden < 0 || body.orden > 9999) throw invalido('Orden inválido');
     datos.orden = body.orden;

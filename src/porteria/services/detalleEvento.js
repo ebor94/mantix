@@ -7,7 +7,7 @@ const { aplica } = require('../repositorios/motivos');
 
 const SENTIDOS = ['INGRESO', 'SALIDA'];
 const TIPOS = ['PROPIO', 'PROVEEDOR_ASISTENCIA', 'PROVEEDOR'];
-const CAMPOS_REFERENCIA = ['motivo_id', 'asistencia_id', 'exequia_id', 'referencia_texto', 'destino_sede_id', 'destino_texto'];
+const CAMPOS_REFERENCIA = ['motivo_id', 'asistencia_id', 'exequia_id', 'referencia_texto', 'destino_sede_id', 'destino_texto', 'opcion'];
 const CAMPOS_CONDUCTOR = ['conductor_usuario', 'conductor_nombre', 'conductor_documento', 'conductor_otro', 'empresa'];
 const CAMPOS_CORREGIBLES = [...CAMPOS_REFERENCIA, ...CAMPOS_CONDUCTOR, 'kilometraje', 'observaciones'];
 
@@ -48,6 +48,7 @@ function leerDetalle(body) {
     referencia_texto: texto(body.referencia_texto, 255, 'referencia'),
     destino_sede_id: entero(body.destino_sede_id, 'sede de destino'),
     destino_texto: texto(body.destino_texto, 150, 'destino'),
+    opcion: texto(body.opcion, 60, 'opción'),
     conductor_usuario: texto(body.conductor_usuario, 100, 'conductor'),
     conductor_nombre: texto(body.conductor_nombre, 150, 'nombre del conductor'),
     conductor_documento: texto(body.conductor_documento, 30, 'documento del conductor'),
@@ -156,6 +157,14 @@ function crearResolutorDetalle({ h360, conductores, motivos }) {
     }
   }
 
+  /** La opción del motivo (p. ej. cremación o incineración colectiva): obligatoria si el motivo tiene opciones. */
+  function resolverOpcion(motivo, datos) {
+    if (!motivo.opciones || motivo.opciones.length === 0) return null;
+    if (!datos.opcion) throw regla('Elige una opción');
+    if (!motivo.opciones.includes(datos.opcion)) throw regla('La opción no es válida');
+    return datos.opcion;
+  }
+
   /** Destino del traslado: una sede activa o, si no es ninguna, el texto que escribió el guarda. */
   async function resolverDestino(datos) {
     if (datos.destino_sede_id) {
@@ -208,8 +217,8 @@ function crearResolutorDetalle({ h360, conductores, motivos }) {
       throw regla('El motivo no aplica a este vehículo o sentido');
     }
     const referencia = conservar.referencia
-      ? copiar(datos, ['asistencia_id', 'exequia_id', 'referencia_texto', 'referencia_snapshot'])
-      : await resolverReferencia(motivo, datos);
+      ? copiar(datos, ['asistencia_id', 'exequia_id', 'referencia_texto', 'referencia_snapshot', 'opcion'])
+      : { ...await resolverReferencia(motivo, datos), opcion: resolverOpcion(motivo, datos) };
     const conductor = conservar.conductor
       ? { ...copiar(datos, CAMPOS_CONDUCTOR), conductor_otro: Boolean(datos.conductor_otro) }
       : await resolverConductor(tipo, datos);
