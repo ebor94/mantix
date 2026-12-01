@@ -37,9 +37,6 @@ async function create(req, res, next) {
     if (!p) return;
     // Las reglas del canal se miran después del alcance, para no revelar el área de un prospecto ajeno.
     const reglas = await gestiones.reglasCanal(req.body.gest_canal, p.prosp_area_id);
-    if (!reglas.permitido) {
-      return fail(res, 422, ERROR_CODES.VALIDATION_ERROR, 'El canal WhatsApp solo está disponible en Prenecesidad');
-    }
     const { firma, ...sinFirma } = req.body;
     if (reglas.exigeFirma && !firma) {
       return fail(res, 422, ERROR_CODES.VALIDATION_ERROR, 'La gestión presencial en Prenecesidad requiere la firma del cliente. Si no ves el recuadro para firmar, cierra GenFlow y vuelve a abrirlo.');
