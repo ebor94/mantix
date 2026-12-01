@@ -13,6 +13,7 @@ router.get  ('/por-asesor',          ctrl.porAsesor);                           
 router.post ('/reasignacion-masiva', ctrl.reasignacionMasiva);                     // mover todos de un asesor a otros
 router.get  ('/:id',                 ctrl.getOne);
 router.get  ('/:id/ventas',          ventas.listarDeProspecto);                    // ventas del cliente
+router.get  ('/:id/orden-servicio',  ctrl.ordenServicio);                          // datos de la orden del ERP
 router.post ('/',                  validate(v.prospectos.create),              ctrl.create);
 router.put  ('/:id',                 validate(v.prospectos.update),              ctrl.update);
 router.put  ('/:id/productos',       validate(v.prospectos.productos),           ctrl.actualizarProductos);

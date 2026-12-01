@@ -248,6 +248,14 @@ async function obtenerAlcance(id) {
   });
 }
 
+// Lo que necesita GET /prospectos/:id/orden-servicio: los campos del alcance y
+// el número de orden. obtenerAlcance no se toca: lo usan gestiones y ventas.
+async function obtenerOrdenServicio(id) {
+  return SvProspecto.findByPk(id, {
+    attributes: ['prosp_id', 'prosp_asesor_id', 'prosp_grupo_id', 'prosp_area_id', 'prosp_orden_servicio']
+  });
+}
+
 // Intereses sin repetidos ni vacíos; gana la primera aparición. Solo se toman estos
 // campos: un precio enviado por el cliente se ignora.
 function interesesUnicos(productos) {
@@ -618,7 +626,7 @@ async function contadorSinAsignar(areaId) {
 }
 
 module.exports = {
-  list, panelDia, agendaMes, obtenerCompleto, obtenerAlcance, crear, actualizar, actualizarProductos,
+  list, panelDia, agendaMes, obtenerCompleto, obtenerAlcance, obtenerOrdenServicio, crear, actualizar, actualizarProductos,
   reasignar, reasignacionMasiva, prospectosPorAsesor,
   sinAsignar, contadorSinAsignar, buildScopeWhere
 };

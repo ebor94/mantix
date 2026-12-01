@@ -6,6 +6,8 @@ const { ok, created, fail } = require('../utils/response');
 const { ERROR_CODES, ROLES, ROLES_SUPERVISORES } = require('../config/constants');
 const { grupoIdsAccesibles, areaIdsAccesibles } = require('../utils/acceso');
 const { fueraDeAlcance } = require('../utils/alcanceProspecto');
+const { ordenServicioValida } = require('../utils/ordenServicio');
+const datosServicio = require('../services/datosServicio');
 
 // Supervisor+ puede filtrar por un asesor específico vía ?asesor_id=.
 // Los ASESOR / AGENTE_SVC ya tienen scope.asesorId forzado al propio usr_id
@@ -68,6 +70,33 @@ async function getOne(req, res, next) {
     if (motivo) return fail(res, 403, ERROR_CODES.FORBIDDEN, motivo);
 
     return ok(res, p);
+  } catch (e) {
+    return next(e);
+  }
+}
+
+// Solo cifras: parseInt acepta '12abc' y Number acepta '1e3' o ' 40'.
+const idDe = (req) => {
+  const id = /^\d{1,10}$/.test(req.params.id) ? Number(req.params.id) : 0;
+  return id > 0 ? id : null;
+};
+
+// GET /prospectos/:id/orden-servicio — datos de la orden del ERP que el asesor
+// anotó en el prospecto (spec 2026-12-01). Mismo alcance que la ficha. Solo lee.
+async function ordenServicio(req, res, next) {
+  try {
+    const id = idDe(req);
+    const p = id ? await prospectos.obtenerOrdenServicio(id) : null;
+    if (!p) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Prospecto no encontrado');
+
+    const motivo = fueraDeAlcance(req.user, req.scope, p);
+    if (motivo) return fail(res, 403, ERROR_CODES.FORBIDDEN, motivo);
+
+    const contrato = ordenServicioValida(p.prosp_orden_servicio);
+    if (!contrato) {
+      return ok(res, { contrato: null, encontrada: null, erp_error: null, servicio: null, contratante: null });
+    }
+    return ok(res, { contrato, ...(await datosServicio.deContrato(contrato)) });
   } catch (e) {
     return next(e);
   }
@@ -229,7 +258,7 @@ async function asignar(req, res) {
 }
 
 module.exports = {
-  list, panelDia, agendaMes, getOne, create, update, actualizarProductos,
+  list, panelDia, agendaMes, getOne, ordenServicio, create, update, actualizarProductos,
   reasignar, porAsesor, reasignacionMasiva,
   sinAsignar, sinAsignarCount, asignar
 };
