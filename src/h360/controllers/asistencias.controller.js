@@ -568,6 +568,127 @@ async function r34DeLaAsistencia(req, res, next) {
   } catch (err) { next(err) }
 }
 
+/**
+ * Los nombres de los porteros, en memoria del proceso.
+ *
+ * `por_eventos.registrado_por` guarda el usuario de AD en mayúsculas
+ * (LBAUTISTA, LMENDOZA…), no el nombre, y resolverlo cuesta un bind LDAP
+ * completo. Son un puñado de personas y su nombre no cambia nunca, así que
+ * repetir el bind cada vez que alguien abre un F-01 es costo puro.
+ *
+ * Solo se guardan los aciertos. Cachear el fallo dejaría el usuario crudo en
+ * pantalla por toda la vida del proceso aunque el directorio vuelva a los dos
+ * minutos; así, el siguiente que abra la pantalla lo vuelve a intentar.
+ */
+const CACHE_NOMBRES_PORTERIA = new Map()
+
+/**
+ * El nombre de quien registró el evento, o el usuario cuando LDAP no lo
+ * resuelve: mejor mostrar «LBAUTISTA» que un hueco donde la familia pregunta
+ * quién recibió al ser querido.
+ *
+ * No se intenta por base de datos. Ya se midió: cruzar por prefijo de correo
+ * contra `usuarios` resuelve 2 de 5 y deja duplicados, y
+ * `asistencia_historial.nombre_usuario` solo cubre usuarios de H360 — los
+ * porteros no lo son. LDAP es la única fuente del nombre.
+ */
+async function nombreDePortero(sam) {
+  const clave = String(sam ?? '').trim().toUpperCase()
+  if (!clave) return ''
+  if (CACHE_NOMBRES_PORTERIA.has(clave)) return CACHE_NOMBRES_PORTERIA.get(clave)
+
+  // buscarUsuarioPorSam ya atrapa sus propios fallos y devuelve null, pero se
+  // envuelve igual: un cambio allá no puede tumbar el F-01 de una asistencia.
+  let usuario = null
+  try {
+    usuario = await buscarUsuarioPorSam(clave)
+  } catch (e) {
+    console.warn('[asistencias] ingresoPorteria LDAP:', e.message)
+  }
+
+  const nombre = usuario?.nombre || ''
+  if (nombre) CACHE_NOMBRES_PORTERIA.set(clave, nombre)
+  return nombre || clave
+}
+
+/**
+ * GET /asistencias/:id/ingreso-porteria
+ *
+ * Cuándo entró el ser querido por portería y quién lo registró. Es el dato que
+ * el F-01 muestra como «Ingreso Ser Querido».
+ *
+ * Va aparte del `obtener` de la asistencia a propósito, como /orden-servicio:
+ * resolver el nombre de quien registró es una consulta a LDAP, y si el
+ * directorio está lento o caído el F-01 tiene que abrir igual. Sin guarda de
+ * rol por lo mismo que /orden-servicio: lo ve quien ya puede ver la
+ * asistencia, y la hora en que llegó el ser querido no es dato reservado.
+ *
+ * Decisiones de la consulta, todas medidas contra producción:
+ *
+ * - Se leen los eventos de `por_eventos`, del módulo de Portería. Acá solo se
+ *   lee: ni se escribe ni se toca su esquema.
+ * - `anulado = 0`: un ingreso anulado no es un ingreso. Hoy no hay ninguno
+ *   anulado, pero la columna existe y el día que se use mostrar el evento
+ *   anulado sería mentirle a la familia. La vista `v_por_movimientos` del
+ *   propio módulo filtra igual, pero no sirve acá: no expone `asistencia_id`.
+ * - Puede haber más de un INGRESO por asistencia (medido: ~30 eventos en 28
+ *   asistencias, 2 marcados inconsistentes). Se muestra el más antiguo, que es
+ *   el ingreso real, y se devuelve `ingresos` con cuántos hay para que la
+ *   pantalla pueda advertir la anomalía en vez de esconderla. El conteo sale
+ *   con COUNT(*) OVER (), que se calcula antes del LIMIT: un solo viaje a la
+ *   base.
+ * - NO se filtra por motivo. Los tres motivos que aparecen atados a una
+ *   asistencia son de seres queridos (SERES_QUERIDOS, la tercerizada y el
+ *   traslado), así que todo INGRESO con `asistencia_id` es el del ser querido.
+ *   El nombre del motivo se devuelve igual: distinguir «tercerizada» es
+ *   contexto útil para quien sigue el caso.
+ * - `registrado_at` se formatea en SQL. Es un DATETIME y el pool no usa
+ *   dateStrings, así que devuelto como objeto Express lo serializa en UTC: un
+ *   ingreso de las 14:30 llegaría como 19:30Z y la pantalla mostraría la hora
+ *   corrida, o el día anterior si fue de madrugada.
+ */
+async function ingresoPorteria(req, res, next) {
+  try {
+    const [[a]] = await db.query('SELECT id FROM asistencias WHERE id = ?', [req.params.id])
+    if (!a) return res.status(404).json({ mensaje: 'Asistencia no encontrada' })
+
+    const [filas] = await db.query(
+      `SELECT DATE_FORMAT(e.registrado_at, '%Y-%m-%d %H:%i') AS registrado_at,
+              e.registrado_por,
+              e.inconsistente,
+              e.inconsistencia_tipo,
+              m.codigo AS motivo_codigo,
+              m.nombre AS motivo_nombre,
+              COUNT(*) OVER () AS ingresos
+         FROM por_eventos e
+         JOIN por_motivos m ON m.id = e.motivo_id
+        WHERE e.asistencia_id = ?
+          AND e.sentido = 'INGRESO'
+          AND e.anulado = 0
+        ORDER BY e.registrado_at ASC, e.id ASC
+        LIMIT 1`, [req.params.id])
+
+    // Una asistencia sin evento de portería no es un error: el ser querido
+    // todavía no llegó, o llegó antes de que el módulo existiera. Se responde
+    // vacío y el F-01 esconde el renglón.
+    if (!filas.length) return res.json({ ingreso: null, ingresos: 0 })
+
+    const f = filas[0]
+    res.json({
+      ingreso: {
+        registrado_at:      f.registrado_at,
+        registrado_por:     f.registrado_por,
+        registrado_nombre:  await nombreDePortero(f.registrado_por),
+        motivo_codigo:      f.motivo_codigo,
+        motivo_nombre:      f.motivo_nombre,
+        inconsistente:      f.inconsistente,
+        inconsistencia_tipo: f.inconsistencia_tipo,
+      },
+      ingresos: Number(f.ingresos) || 1,
+    })
+  } catch (err) { next(err) }
+}
+
 async function obtenerHistorial(req, res, next) {
   try {
     const { id } = req.params
@@ -1226,7 +1347,7 @@ async function avanzarPorEvento(asistenciaId, destino, { usuario, nombre, coment
   }
 }
 
-module.exports = { ordenServicioErp, r34DeLaAsistencia, listar, resumen, obtener, rolDelConductor, tieneVelacion, obtenerHistorial, obtenerEtapa, crear, asignarActores, cambiarEstado, guardarEtapa, aprobar, agregarNota, desistir, avanzarPorEvento,
+module.exports = { ordenServicioErp, r34DeLaAsistencia, ingresoPorteria, listar, resumen, obtener, rolDelConductor, tieneVelacion, obtenerHistorial, obtenerEtapa, crear, asignarActores, cambiarEstado, guardarEtapa, aprobar, agregarNota, desistir, avanzarPorEvento,
   // Se exportan para probarlos: de ellos depende que un caso pueda avanzar, y
   // equivocarse deja a alguien pidiendo un formato que no puede llenar.
   hayVehiculoQueDesinfectar, requisitosEfectivos,
@@ -1238,4 +1359,8 @@ module.exports = { ordenServicioErp, r34DeLaAsistencia, listar, resumen, obtener
   // pruebas fijen la matriz: un rol al que se le abre una etapa pero no la
   // transición cierra el formato y deja el caso trabado en el estado, sin que
   // nada lo advierta.
-  ESTADOS_POR_ROL, ETAPAS_POR_ROL, ETAPAS_PARA_CERRAR, TRANSICIONES }
+  ESTADOS_POR_ROL, ETAPAS_POR_ROL, ETAPAS_PARA_CERRAR, TRANSICIONES,
+  // El caché de nombres de portería se exporta solo para que las pruebas lo
+  // vacíen entre casos: vive en el módulo, así que sin limpiarlo una prueba
+  // heredaría el nombre que resolvió la anterior y la del caché pasaría sola.
+  CACHE_NOMBRES_PORTERIA }

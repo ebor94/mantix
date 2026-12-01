@@ -13,6 +13,11 @@ router.get ('/:id',                ctrl.obtener)
 router.get ('/:id/historial',      ctrl.obtenerHistorial)
 // Solo lectura del ERP: lo ve quien ya puede ver la asistencia.
 router.get ('/:id/orden-servicio', ctrl.ordenServicioErp)
+// F-01: el ingreso del ser querido registrado en portería. Aparte del detalle
+// de la asistencia porque resuelve el nombre del portero por LDAP y el F-01
+// tiene que abrir aunque el directorio esté caído. Sin guarda de rol, igual
+// que /orden-servicio: un evento de portería no es dato reservado.
+router.get ('/:id/ingreso-porteria', ctrl.ingresoPorteria)
 // F-10: los R-34 que se le emitieron al proveedor por el contrato del caso.
 // Lleva los valores pactados con cada proveedor, así que no se abre al
 // personal del laboratorio: lo ven los mismos que ya ven los servicios
