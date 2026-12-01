@@ -10,6 +10,19 @@ const { hoyBogotaISO } = require('../utils/fechas');
 const diaNacimiento = diaISO.custom((dia, helpers) => (dia > hoyBogotaISO() ? helpers.error('any.invalid') : dia));
 const ventas = require('./ventas.validation');
 
+// Firma del cliente en la gestión presencial (bloque 4): PNG como data URL. Se
+// revisa que de verdad sea un PNG por sus primeros ocho bytes, no solo por el prefijo.
+const FIRMA_PNG = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/;
+const BYTES_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+function esPng(valor, helpers) {
+  const datos = Buffer.from(valor.slice(valor.indexOf(',') + 1), 'base64');
+  return datos.subarray(0, 8).equals(BYTES_PNG) ? valor : helpers.error('any.invalid');
+}
+const firma = Joi.object({
+  imagen: Joi.string().max(300000).pattern(FIRMA_PNG).custom(esPng).required(),
+  nombre: Joi.string().trim().min(2).max(150).required()
+});
+
 const personas = {
   buscar: Joi.object({
     telefono: Joi.string().min(7).required()
@@ -138,7 +151,8 @@ const gestiones = {
     gest_ubicacion_lat:   Joi.number().min(-90).max(90).allow(null),
     gest_ubicacion_lng:   Joi.number().min(-180).max(180).allow(null),
     gest_fecha_hora:      Joi.date().iso(),
-    venta:                ventas.venta   // solo al cerrar el contrato; ver ventas.service
+    venta:                ventas.venta,  // solo al cerrar el contrato; ver ventas.service
+    firma:                firma    // presencial en Prenecesidad: la exige el controlador (reglasCanal)
   }),
   list: Joi.object({
     page:  Joi.number().integer().min(1).default(1),

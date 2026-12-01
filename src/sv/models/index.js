@@ -61,7 +61,9 @@ const db = {
   // ─── Presupuesto mensual por asesor y categoría (migración 028) ───
   SvPresupuesto:             require('./Presupuesto')(sequelize, Sequelize.DataTypes),
   // ─── Registro de cambios en los datos de personas y prospectos (migración 030) ───
-  SvCambioDato:              require('./CambioDato')(sequelize, Sequelize.DataTypes)
+  SvCambioDato:              require('./CambioDato')(sequelize, Sequelize.DataTypes),
+  // ─── Firma del cliente en la gestión presencial (migración 031) ───
+  SvGestionFirma:            require('./GestionFirma')(sequelize, Sequelize.DataTypes)
 };
 
 // Asociaciones

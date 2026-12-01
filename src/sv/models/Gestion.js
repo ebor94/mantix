@@ -37,6 +37,7 @@ module.exports = (sequelize, DataTypes) => {
     Gestion.belongsTo(models.SvUsuario,   { as: 'asesor',    foreignKey: 'gest_asesor_id' });
     Gestion.belongsTo(models.SvResultado, { as: 'resultado', foreignKey: 'gest_resultado_id' });
     Gestion.belongsTo(models.SvEstado,    { as: 'estadoNuevo', foreignKey: 'gest_estado_nuevo_id' });
+    Gestion.hasOne(models.SvGestionFirma, { as: 'firma', foreignKey: 'gf_gest_id' });
   };
   return Gestion;
 };
