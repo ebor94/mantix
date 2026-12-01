@@ -366,7 +366,7 @@ describe('POST /api/sv/gestiones — firma de la visita presencial', () => {
     const r = await request(await app(ASESOR)).post('/api/sv/gestiones').send(PRESENCIAL);
     expect(r.status).toBe(422);
     expect(r.body).toEqual({
-      success: false, error: 'VALIDATION_ERROR', message: 'La gestión presencial en Prenecesidad requiere la firma del cliente'
+      success: false, error: 'VALIDATION_ERROR', message: 'La gestión presencial en Prenecesidad requiere la firma del cliente. Si no ves el recuadro para firmar, cierra GenFlow y vuelve a abrirlo.'
     });
     expect(gestiones.reglasCanal).toHaveBeenCalledWith('presencial', 1);
     expect(gestiones.crear).not.toHaveBeenCalled();
@@ -440,6 +440,7 @@ describe('GET /api/sv/gestiones/:id/firma', () => {
     const r = await request(await app(ASESOR)).get('/api/sv/gestiones/5/firma');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ success: true, data: firma });
+    expect(r.headers['cache-control']).toBe('no-store');
   });
 
   test('un error del servicio llega al manejador de errores', async () => {

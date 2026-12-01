@@ -42,7 +42,7 @@ async function create(req, res, next) {
     }
     const { firma, ...sinFirma } = req.body;
     if (reglas.exigeFirma && !firma) {
-      return fail(res, 422, ERROR_CODES.VALIDATION_ERROR, 'La gestión presencial en Prenecesidad requiere la firma del cliente');
+      return fail(res, 422, ERROR_CODES.VALIDATION_ERROR, 'La gestión presencial en Prenecesidad requiere la firma del cliente. Si no ves el recuadro para firmar, cierra GenFlow y vuelve a abrirlo.');
     }
     // Una firma donde no se pide no se guarda.
     const g = await gestiones.crear(reglas.exigeFirma ? req.body : sinFirma, req.user.usr_id);
@@ -102,6 +102,7 @@ async function firma(req, res, next) {
     if (!r) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Firma no encontrada');
     if (!(await prospectoVisible(req, res, r.gest_prosp_id))) return;
     if (!r.firma) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Firma no encontrada');
+    res.set('Cache-Control', 'no-store'); // la firma es un dato personal: que no quede en cachés
     return ok(res, r.firma);
   } catch (e) {
     return next(e);
