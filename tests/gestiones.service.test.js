@@ -8,7 +8,8 @@ jest.mock('../src/sv/models', () => {
   const t = { commit: jest.fn(), rollback: jest.fn() };
   return {
     sequelize:   { transaction: jest.fn(async () => t) },
-    SvGestion:   { create: jest.fn(), findByPk: jest.fn() },
+    SvGestion:   { create: jest.fn(), findByPk: jest.fn(), findAndCountAll: jest.fn() },
+    SvGestionFirma: { create: jest.fn(), findByPk: jest.fn() },
     SvProspecto: { findByPk: jest.fn(), update: jest.fn() },
     SvEstado:    { findByPk: jest.fn() },
     SvArea:      { findByPk: jest.fn() },
@@ -17,13 +18,14 @@ jest.mock('../src/sv/models', () => {
   };
 });
 
-const { SvGestion, SvArea } = require('../src/sv/models');
-const { crear, reglasCanal } = require('../src/sv/services/gestiones.service');
+const { sequelize, SvGestion, SvArea, SvGestionFirma } = require('../src/sv/models');
+const { crear, historial, reglasCanal, firmaDe } = require('../src/sv/services/gestiones.service');
 
 beforeEach(() => {
   jest.clearAllMocks();
   SvGestion.create.mockResolvedValue({ gest_id: 1 });
   SvGestion.findByPk.mockResolvedValue({ gest_id: 1, dataValues: {} });
+  SvGestionFirma.create.mockResolvedValue({});
 });
 
 describe('gestiones.service.crear', () => {
@@ -69,5 +71,67 @@ describe('gestiones.service.reglasCanal', () => {
     expect(await reglasCanal('presencial', 2)).toEqual({ permitido: true, exigeFirma: false });
     SvArea.findByPk.mockResolvedValue(null);
     expect(await reglasCanal('presencial', 99)).toEqual({ permitido: true, exigeFirma: false });
+  });
+});
+
+const FIRMA = { imagen: 'data:image/png;base64,iVBORw0KGgo=', nombre: 'Marta Gómez' };
+
+describe('gestiones.service.crear con firma', () => {
+  test('guarda la firma con la misma transacción de la gestión', async () => {
+    const t = await sequelize.transaction();
+    await crear({ gest_prosp_id: 5, gest_canal: 'presencial', firma: FIRMA }, 7);
+    expect(SvGestionFirma.create).toHaveBeenCalledWith(
+      { gf_gest_id: 1, gf_imagen: FIRMA.imagen, gf_nombre: 'Marta Gómez' }, { transaction: t }
+    );
+    expect(t.commit).toHaveBeenCalled();
+  });
+
+  test('sin firma no crea ninguna', async () => {
+    await crear({ gest_prosp_id: 5, gest_canal: 'llamada' }, 7);
+    expect(SvGestionFirma.create).not.toHaveBeenCalled();
+  });
+
+  test('si la firma falla se deshace todo y el error sube', async () => {
+    const t = await sequelize.transaction();
+    SvGestionFirma.create.mockRejectedValue(new Error('falló la firma'));
+    await expect(crear({ gest_prosp_id: 5, gest_canal: 'presencial', firma: FIRMA }, 7)).rejects.toThrow('falló la firma');
+    expect(t.rollback).toHaveBeenCalled();
+    expect(t.commit).not.toHaveBeenCalled();
+  });
+});
+
+describe('gestiones.service.historial', () => {
+  test('incluye la firma con nombre y fecha, sin la imagen', async () => {
+    SvGestion.findAndCountAll.mockResolvedValue({ rows: [], count: 0 });
+    await historial(5);
+    const { include } = SvGestion.findAndCountAll.mock.calls[0][0];
+    expect(include).toContainEqual({ model: SvGestionFirma, as: 'firma', attributes: ['gf_nombre', 'gf_created_at'] });
+  });
+});
+
+describe('gestiones.service.firmaDe', () => {
+  test('gestión que no existe → null, sin buscar la firma', async () => {
+    SvGestion.findByPk.mockResolvedValue(null);
+    expect(await firmaDe(99)).toBeNull();
+    expect(SvGestionFirma.findByPk).not.toHaveBeenCalled();
+  });
+
+  test('gestión sin firma → firma null con el prospecto', async () => {
+    SvGestion.findByPk.mockResolvedValue({ gest_id: 9, gest_prosp_id: 100 });
+    SvGestionFirma.findByPk.mockResolvedValue(null);
+    expect(await firmaDe(9)).toEqual({ gest_prosp_id: 100, firma: null });
+  });
+
+  test('con firma → nombre, fecha como texto e imagen', async () => {
+    SvGestion.findByPk.mockResolvedValue({ gest_id: 9, gest_prosp_id: 100 });
+    SvGestionFirma.findByPk.mockResolvedValue({ gf_nombre: 'Marta Gómez', gf_imagen: FIRMA.imagen, fecha: '2026-11-30 10:15' });
+    expect(await firmaDe(9)).toEqual({
+      gest_prosp_id: 100, firma: { nombre: 'Marta Gómez', fecha: '2026-11-30 10:15', imagen: FIRMA.imagen }
+    });
+    expect(SvGestion.findByPk).toHaveBeenCalledWith(9, { attributes: ['gest_id', 'gest_prosp_id'] });
+    const [id, opts] = SvGestionFirma.findByPk.mock.calls[0];
+    expect(id).toBe(9);
+    expect(opts.raw).toBe(true);
+    expect(JSON.stringify(opts.attributes)).toMatch(/DATE_FORMAT.*gf_created_at.*%Y-%m-%d %H:%i/);
   });
 });

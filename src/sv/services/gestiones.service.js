@@ -5,7 +5,7 @@
  */
 const { Op, fn, col, literal } = require('sequelize');
 const {
-  sequelize, SvGestion, SvProspecto, SvResultado, SvEstado, SvUsuario, SvArea
+  sequelize, SvGestion, SvProspecto, SvResultado, SvEstado, SvUsuario, SvArea, SvGestionFirma
 } = require('../models');
 const { rangoDia } = require('../utils/fechas');
 const { AREAS } = require('../config/constants');
@@ -33,6 +33,15 @@ async function crear(payload, asesorId) {
       gest_homenaje_sala_id: payload.gest_homenaje_sala_id || null,
       gest_fecha_hora:      payload.gest_fecha_hora || new Date()
     }, { transaction: t });
+
+    // Firma del cliente (visita presencial): misma transacción que la gestión; si falla, no queda ninguna.
+    if (payload.firma) {
+      await SvGestionFirma.create({
+        gf_gest_id: gest.gest_id,
+        gf_imagen:  payload.firma.imagen,
+        gf_nombre:  payload.firma.nombre
+      }, { transaction: t });
+    }
 
     // Actualizar prospecto si hay nuevo estado o nueva fecha
     const prospUpdate = {};
@@ -140,7 +149,9 @@ async function historial(prospId, { page = 1, limit = 20 } = {}) {
     include: [
       { model: SvResultado, as: 'resultado' },
       { model: SvEstado,    as: 'estadoNuevo' },
-      { model: SvUsuario,   as: 'asesor', attributes: ['usr_id', 'usr_nombre', 'usr_apellido'] }
+      { model: SvUsuario,   as: 'asesor', attributes: ['usr_id', 'usr_nombre', 'usr_apellido'] },
+      // Solo quién firmó y cuándo: la imagen se pide aparte (firmaDe).
+      { model: SvGestionFirma, as: 'firma', attributes: ['gf_nombre', 'gf_created_at'] }
     ],
     order: [['gest_fecha_hora', 'DESC']],
     limit: parseInt(limit),
@@ -168,6 +179,21 @@ async function resumenDia(asesorId, fecha) {
   return rows[0] || { total: 0, positivas: 0, llamadas: 0, presenciales: 0 };
 }
 
+// Firma de una gestión, para mostrarla. null si la gestión no existe. La fecha sale como
+// texto desde MySQL (hora de Bogotá de la sesión): un Date se correría al serializarse.
+async function firmaDe(gestId) {
+  const gest = await SvGestion.findByPk(gestId, { attributes: ['gest_id', 'gest_prosp_id'] });
+  if (!gest) return null;
+  const f = await SvGestionFirma.findByPk(gestId, {
+    attributes: ['gf_nombre', 'gf_imagen', [fn('DATE_FORMAT', col('gf_created_at'), '%Y-%m-%d %H:%i'), 'fecha']],
+    raw: true
+  });
+  return {
+    gest_prosp_id: gest.gest_prosp_id,
+    firma: f ? { nombre: f.gf_nombre, fecha: f.fecha, imagen: f.gf_imagen } : null
+  };
+}
+
 const CANAL_WHATSAPP = 'whatsapp';
 const CANAL_PRESENCIAL = 'presencial';
 
@@ -183,4 +209,4 @@ async function reglasCanal(canal, areaId) {
   return { permitido: true, exigeFirma: esPrenec };
 }
 
-module.exports = { crear, historial, resumenDia, reglasCanal };
+module.exports = { crear, historial, resumenDia, reglasCanal, firmaDe };

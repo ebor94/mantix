@@ -401,3 +401,50 @@ describe('POST /api/sv/gestiones — firma de la visita presencial', () => {
     expect(gestiones.crear).not.toHaveBeenCalled();
   });
 });
+
+describe('GET /api/sv/gestiones/:id/firma', () => {
+  const NO_ENCONTRADA = { success: false, error: 'NOT_FOUND', message: 'Firma no encontrada' };
+
+  test('id no numérico → 404 sin consultar', async () => {
+    const r = await request(await app(ASESOR)).get('/api/sv/gestiones/abc/firma');
+    expect(r.status).toBe(404);
+    expect(r.body).toEqual(NO_ENCONTRADA);
+    expect(gestiones.firmaDe).not.toHaveBeenCalled();
+  });
+
+  test('gestión que no existe → 404', async () => {
+    gestiones.firmaDe.mockResolvedValue(null);
+    const r = await request(await app(ASESOR)).get('/api/sv/gestiones/5/firma');
+    expect(r.status).toBe(404);
+    expect(r.body).toEqual(NO_ENCONTRADA);
+    expect(gestiones.firmaDe).toHaveBeenCalledWith(5);
+  });
+
+  test('gestión de un prospecto fuera de alcance → 403 sin la imagen', async () => {
+    gestiones.firmaDe.mockResolvedValue({ gest_prosp_id: 101, firma: { nombre: 'Marta Gómez', fecha: '2026-11-30 10:15', imagen: FIRMA.imagen } });
+    const r = await request(await app(ASESOR)).get('/api/sv/gestiones/5/firma');
+    expect(r.status).toBe(403);
+    expect(r.body).toEqual({ success: false, error: 'FORBIDDEN', message: 'Fuera de tu alcance' });
+  });
+
+  test('gestión sin firma → 404', async () => {
+    gestiones.firmaDe.mockResolvedValue({ gest_prosp_id: 100, firma: null });
+    const r = await request(await app(ASESOR)).get('/api/sv/gestiones/5/firma');
+    expect(r.status).toBe(404);
+    expect(r.body).toEqual(NO_ENCONTRADA);
+  });
+
+  test('con firma → 200 con nombre, fecha e imagen', async () => {
+    const firma = { nombre: 'Marta Gómez', fecha: '2026-11-30 10:15', imagen: FIRMA.imagen };
+    gestiones.firmaDe.mockResolvedValue({ gest_prosp_id: 100, firma });
+    const r = await request(await app(ASESOR)).get('/api/sv/gestiones/5/firma');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ success: true, data: firma });
+  });
+
+  test('un error del servicio llega al manejador de errores', async () => {
+    gestiones.firmaDe.mockRejectedValue(new Error('db caída'));
+    const r = await request(await app(ASESOR)).get('/api/sv/gestiones/5/firma');
+    expect(r.status).toBe(500);
+  });
+});

@@ -88,4 +88,24 @@ async function resumenDia(req, res, next) {
   }
 }
 
-module.exports = { create, list, resumenDia };
+function idGestion(req) {
+  const id = Number(req.params.id);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+// Firma de una gestión presencial. Mismo alcance que el historial: quien ve el
+// historial del cliente ve sus firmas. La imagen solo sale después de ese control.
+async function firma(req, res, next) {
+  try {
+    const id = idGestion(req);
+    const r = id && await gestiones.firmaDe(id);
+    if (!r) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Firma no encontrada');
+    if (!(await prospectoVisible(req, res, r.gest_prosp_id))) return;
+    if (!r.firma) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Firma no encontrada');
+    return ok(res, r.firma);
+  } catch (e) {
+    return next(e);
+  }
+}
+
+module.exports = { create, list, resumenDia, firma };
