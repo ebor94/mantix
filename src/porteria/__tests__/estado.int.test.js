@@ -22,6 +22,8 @@ beforeAll(async () => {
   for (const t of ['vehiculos', 'sedes']) await conn.query(`DELETE FROM ${t} WHERE id BETWEEN 2700 AND 2799`);
   await conn.query("INSERT INTO sedes (id, codigo, nombre, ciudad, activo) VALUES (2701, 'S7', 'S7', 'Cúcuta', 1)");
   await conn.query("INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo) VALUES (2701, 'S7P-001', 'Ford', 'F', 'CARROZA', 1)");
+  await conn.query(`INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo, inactivo_origen, inactivo_motivo, inactivo_at)
+    VALUES (2702, 'S7P-002', 'Ford', 'F', 'CARROZA', 0, 'DESINFECCION', 'Desinfección vencida', '2026-11-28 07:30:00')`);
   const [motivos] = await conn.query('SELECT id, codigo FROM por_motivos');
   for (const { id, codigo } of motivos) m[codigo] = id;
   const h360 = crearH360Lectura(bd);
@@ -88,4 +90,16 @@ test('proveedor fuera del catálogo: el tipo sale del estado y, si está dentro,
     tipo_vehiculo: 'PROVEEDOR', vehiculo_externo: null, sentido_sugerido: 'SALIDA',
     propuesta: { empresa: 'Z', conductor_nombre: 'W', conductor_documento: '5' },
   });
+});
+
+test('propio inactivo en H360: se reconoce como propio con su motivo y se le registra salida e ingreso', async () => {
+  const s = await estado.sugerir('S7P002');
+  expect(s).toMatchObject({
+    tipo_vehiculo: 'PROPIO', sentido_sugerido: 'SALIDA',
+    vehiculo: { id: 2702, activo: false, inactivo_motivo: 'Desinfección vencida', inactivo_desde: '2026-11-28' },
+  });
+  const salida = await eventos.registrar({ sentido: 'SALIDA', placa: 'S7P002', motivo_id: m.TANQUEO, conductor_usuario: 'jperez' }, sesion);
+  expect(salida).toMatchObject({ tipo_vehiculo: 'PROPIO', sentido: 'SALIDA' });
+  const ingreso = await eventos.registrar({ sentido: 'INGRESO', placa: 'S7P002', motivo_id: m.TANQUEO, conductor_usuario: 'jperez' }, sesion);
+  expect(ingreso).toMatchObject({ tipo_vehiculo: 'PROPIO', sentido: 'INGRESO' });
 });

@@ -20,7 +20,12 @@ CREATE TABLE vehiculos (
   anio INT NULL,
   tipo VARCHAR(30) NOT NULL DEFAULT 'CARROZA',
   activo TINYINT(1) NOT NULL DEFAULT 1,
-  observaciones TEXT NULL
+  observaciones TEXT NULL,
+  -- Por qué está inactivo (src/scripts/h360_desinfecciones_migration.sql).
+  inactivo_origen ENUM('MANUAL','DESINFECCION') NULL,
+  inactivo_motivo VARCHAR(200) NULL,
+  inactivo_at     TIMESTAMP    NULL,
+  inactivo_por    VARCHAR(50)  NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE asistencias (

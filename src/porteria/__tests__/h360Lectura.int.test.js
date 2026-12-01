@@ -17,10 +17,10 @@ beforeAll(async () => {
   }
   await conn.query(`INSERT INTO sedes (id, codigo, nombre, ciudad, activo) VALUES
     (1101, 'S1101', 'Sede Norte', 'Cúcuta', 1), (1102, 'S1102', 'Sede Cerrada', 'Cúcuta', 0)`);
-  await conn.query(`INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo) VALUES
-    (1101, 'abc-110', 'Ford', 'F1', 'CARROZA', 1),
-    (1102, 'XYZ 110', 'Kia', 'K2', 'CARROZA', 1),
-    (1103, 'OFF110', 'Kia', 'K3', 'CARROZA', 0)`);
+  await conn.query(`INSERT INTO vehiculos (id, placa, marca, modelo, tipo, activo, inactivo_origen, inactivo_motivo, inactivo_at) VALUES
+    (1101, 'abc-110', 'Ford', 'F1', 'CARROZA', 1, NULL, NULL, NULL),
+    (1102, 'XYZ 110', 'Kia', 'K2', 'CARROZA', 1, NULL, NULL, NULL),
+    (1103, 'OFF110', 'Kia', 'K3', 'CARROZA', 0, 'DESINFECCION', 'Desinfección vencida', '2026-11-28 07:30:00')`);
   await conn.query(`INSERT INTO asistencias (id, codigo, nombre_ser_querido, contrato, estado, created_at) VALUES
     (1101, 'H360-2026-1101', 'María Gómez', 'C-77', 'NUEVO', '2026-10-30 08:00:00'),
     (1102, 'H360-2026-1102', 'Pedro Ruiz', 'C-78', 'ASISTENCIA', '2026-10-30 09:00:00'),
@@ -50,15 +50,29 @@ test('sedes: solo activas', async () => {
   expect(await h360.obtenerSede(1102)).toBeNull();
 });
 
-test('vehículos propios: búsqueda por placa normalizada, solo activos', async () => {
+const activo = { activo: true, inactivo_motivo: null, inactivo_desde: null };
+const OFF110 = {
+  id: 1103, placa: 'OFF110', marca: 'Kia', modelo: 'K3', tipo: 'CARROZA',
+  activo: false, inactivo_motivo: 'Desinfección vencida', inactivo_desde: '2026-11-28',
+};
+
+test('vehículos propios: búsqueda por placa normalizada, con su estado en H360', async () => {
   expect(propios(await h360.buscarVehiculosPropios('abc 11'))).toEqual([
-    { id: 1101, placa: 'ABC110', marca: 'Ford', modelo: 'F1', tipo: 'CARROZA' },
+    { id: 1101, placa: 'ABC110', marca: 'Ford', modelo: 'F1', tipo: 'CARROZA', ...activo },
   ]);
-  expect(propios(await h360.buscarVehiculosPropios('off'))).toEqual([]);
   expect(await h360.obtenerVehiculoPropioPorPlaca('xyz-110')).toEqual(
-    { id: 1102, placa: 'XYZ110', marca: 'Kia', modelo: 'K2', tipo: 'CARROZA' },
+    { id: 1102, placa: 'XYZ110', marca: 'Kia', modelo: 'K2', tipo: 'CARROZA', ...activo },
   );
-  expect(await h360.obtenerVehiculoPropioPorPlaca('OFF110')).toBeNull();
+});
+
+test('un propio inactivo se encuentra con el motivo y la fecha de la inactivación', async () => {
+  expect(propios(await h360.buscarVehiculosPropios('off'))).toEqual([OFF110]);
+  expect(await h360.obtenerVehiculoPropioPorPlaca('off-110')).toEqual(OFF110);
+});
+
+test('la lista sin filtro pone primero los activos; la siembra solo toma activos', async () => {
+  expect(propios(await h360.buscarVehiculosPropios('110')).map((v) => v.placa)).toEqual(['ABC110', 'XYZ110', 'OFF110']);
+  expect(propios(await h360.listarVehiculosPropios()).map((v) => v.placa)).toEqual(['ABC110', 'XYZ110']);
 });
 
 test('una placa que normaliza a vacío no lista ni encuentra nada', async () => {
@@ -66,7 +80,7 @@ test('una placa que normaliza a vacío no lista ni encuentra nada', async () => 
   expect(await h360.buscarVehiculosPropios('  ')).toEqual([]);
   expect(await h360.obtenerVehiculoPropioPorPlaca('-')).toBeNull();
   expect(await h360.obtenerVehiculoPropioPorPlaca('')).toBeNull();
-  expect(propios(await h360.buscarVehiculosPropios())).toHaveLength(2);
+  expect(propios(await h360.buscarVehiculosPropios()).map((v) => v.placa)).toEqual(expect.arrayContaining(['ABC110', 'XYZ110']));
 });
 
 test('asistencias: solo NUEVO y ASISTENCIA, recientes primero', async () => {

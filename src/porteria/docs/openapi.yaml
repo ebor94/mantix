@@ -150,7 +150,7 @@ paths:
   /api/porteria/v1/catalogos/sedes:
     get: { tags: [Portería], summary: POR-CAT-001 · Sedes activas de H360, responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } } }
   /api/porteria/v1/catalogos/vehiculos-propios:
-    get: { tags: [Portería], summary: POR-CAT-002 · Buscar vehículos de la empresa, parameters: [{ $ref: '#/components/parameters/Q' }], responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } } }
+    get: { tags: [Portería], summary: POR-CAT-002 · Buscar vehículos de la empresa (también los inactivos en H360, después de los activos; cada uno trae activo, inactivo_motivo e inactivo_desde), parameters: [{ $ref: '#/components/parameters/Q' }], responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } } }
   /api/porteria/v1/catalogos/conductores:
     get: { tags: [Portería], summary: POR-CAT-003 · Conductores (grupos del AD), responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } } }
   /api/porteria/v1/catalogos/asistencias:
@@ -251,6 +251,7 @@ paths:
     get:
       tags: [Portería]
       summary: POR-EST-003 · Sugerencia de sentido y datos de una placa
+      description: Un vehículo de la empresa inactivo en H360 se reconoce como PROPIO y se puede registrar; `vehiculo` trae `activo` false, `inactivo_motivo` (p. ej. Desinfección vencida) e `inactivo_desde` (AAAA-MM-DD).
       parameters: [{ name: placa, in: path, required: true, schema: { type: string } }]
       responses: { '401': { $ref: '#/components/responses/NoAutenticado' }, '200': { $ref: '#/components/responses/Ok' } }
 

@@ -157,13 +157,14 @@ test('dos salidas simultáneas de una placa con historial: una pasa y la otra es
 test('el ingreso de un proveedor no hereda la salida abierta de un propio con la misma placa', async () => {
   await eventos.registrar({ sentido: 'SALIDA', placa: 'E5P004', motivo_id: m.LAVADO, conductor_usuario: 'jperez' }, sesionA);
   expect((await estadoDe('E5P004')).salida_abierta_id).not.toBeNull();
-  await conn.query('UPDATE vehiculos SET activo = 0 WHERE id = 2504');
+  // La placa deja de ser de la empresa en H360 (un inactivo seguiría siendo propio).
+  await conn.query("UPDATE vehiculos SET placa = 'E5P004-BAJA' WHERE id = 2504");
   try {
     const ev = await eventos.registrar({
       sentido: 'INGRESO', placa: 'E5P004', tipo_vehiculo: 'PROVEEDOR', motivo_id: m.ENTREGA_MERCANCIA, empresa: 'X', conductor_nombre: 'Y', conductor_documento: '1',
     }, sesionA);
     expect(ev).toMatchObject({ tipo_vehiculo: 'PROVEEDOR', evento_par_id: null });
   } finally {
-    await conn.query('UPDATE vehiculos SET activo = 1 WHERE id = 2504');
+    await conn.query("UPDATE vehiculos SET placa = 'E5P004' WHERE id = 2504");
   }
 });

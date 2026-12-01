@@ -11,7 +11,10 @@ const ESTADOS_TRASLADO = ['ENCOFRADO', 'ENCUENTRO', 'SALA'];
 const ESTADOS_EXEQUIA_TERMINALES = ['REALIZADA', 'CANCELADA'];
 
 const COLUMNAS_SEDE = 'id, codigo, nombre, ciudad';
-const COLUMNAS_VEHICULO = 'id, placa, marca, modelo, tipo';
+// Un propio inactivo en H360 (p. ej. desinfección vencida) sigue siendo de la empresa: la portería lo registra
+// y le muestra al guarda por qué está inactivo. inactivo_at como texto, por la misma razón que exequias.fecha.
+const COLUMNAS_VEHICULO = `id, placa, marca, modelo, tipo, activo, inactivo_motivo,
+  CASE WHEN activo = 1 THEN NULL ELSE DATE_FORMAT(inactivo_at, '%Y-%m-%d') END AS inactivo_desde`;
 const COLUMNAS_ASISTENCIA = 'id, codigo, nombre_ser_querido, contrato, estado, created_at';
 // fecha y hora como texto: un DATE convertido a Date de JS cambia de día según la zona del proceso.
 const SELECT_EXEQUIA = `
@@ -22,7 +25,13 @@ const FROM_EXEQUIA = `
     JOIN asistencias a ON a.id = e.asistencia_id
     LEFT JOIN vehiculos v ON v.id = e.vehiculo_id`;
 
-const conPlacaNormalizada = (v) => (v ? { ...v, placa: normalizarPlaca(v.placa) } : null);
+const conPlacaNormalizada = (v) => (v ? {
+  ...v,
+  placa: normalizarPlaca(v.placa),
+  activo: Number(v.activo) === 1,
+  // Un motivo que quedó de una inactivación anterior no aplica a un vehículo activo.
+  inactivo_motivo: Number(v.activo) === 1 ? null : v.inactivo_motivo,
+} : null);
 const exequiaPublica = ({ es_de_la_placa: deLaPlaca, ...e }) => ({
   ...e,
   vehiculo_placa: e.vehiculo_placa ? normalizarPlaca(e.vehiculo_placa) : null,
@@ -61,7 +70,7 @@ function crearH360Lectura(bd) {
       if (q && !buscada) return [];
       const filtro = q ? `AND ${placaSql('placa')} LIKE ?` : '';
       const filas = await consultar(
-        `SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE activo = 1 ${filtro} ORDER BY placa LIMIT ${LIMITE}`,
+        `SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE 1 = 1 ${filtro} ORDER BY activo DESC, placa LIMIT ${LIMITE}`,
         q ? [patronContiene(buscada)] : [],
       );
       return filas.map(conPlacaNormalizada);
@@ -77,7 +86,7 @@ function crearH360Lectura(bd) {
       const buscada = normalizarPlaca(placa);
       if (!buscada) return null;
       return conPlacaNormalizada(await primera(
-        `SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE activo = 1 AND ${placaSql('placa')} = ? ORDER BY id LIMIT 1`,
+        `SELECT ${COLUMNAS_VEHICULO} FROM vehiculos WHERE ${placaSql('placa')} = ? ORDER BY activo DESC, id LIMIT 1`,
         [buscada],
       ));
     },
