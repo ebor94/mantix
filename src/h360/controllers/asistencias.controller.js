@@ -709,6 +709,99 @@ async function ingresoPorteria(req, res, next) {
   } catch (err) { next(err) }
 }
 
+/**
+ * GET /asistencias/:id/salidas-porteria
+ *
+ * El registro de portería de las SALIDAS del caso: cuándo salió el vehículo,
+ * con qué placa, quién conducía y quién registró la salida. Es lo que muestra
+ * el F-90 debajo de las exequias.
+ *
+ * Endpoint propio, al lado de /ingreso-porteria y por las mismas razones:
+ * resuelve nombres por LDAP y el F-90 tiene que abrir aunque el directorio esté
+ * lento o caído. Sin guarda de rol, igual que /orden-servicio e
+ * /ingreso-porteria: lo ve quien ya puede ver la asistencia, y la hora en que
+ * salió un vehículo no es dato reservado.
+ *
+ * Decisiones de la consulta, todas medidas contra producción (41 salidas con
+ * asistencia_id, en 35 asistencias):
+ *
+ * - Es una LISTA, no un dato único: excluyendo anuladas hay 28 casos con una
+ *   salida y 6 con dos. Van todas, en orden ascendente de `registrado_at`, que
+ *   es el orden en que ocurrieron: la primera salida arriba.
+ * - `anulado = 0`: una salida anulada no ocurrió. Hay 1 anulada hoy, y
+ *   mostrarla sería contarle a la familia un viaje que portería ya corrigió.
+ *   La vista `v_por_movimientos` del propio módulo filtra igual, pero no sirve
+ *   acá: no expone `asistencia_id`.
+ * - NO se agrupa por exequia. `por_eventos.exequia_id` existe pero está en NULL
+ *   en las 41 salidas: nunca se llena, así que no hay forma de decir a qué
+ *   exequia pertenece cada salida. Colgarlas de cada tarjeta de exequia sería
+ *   inventar un vínculo; van como registro del caso, en su propio bloque.
+ * - NO se filtra por motivo. Los tres motivos que aparecen (SERES_QUERIDOS 33,
+ *   TRASLADO_SERES_QUERIDOS 7, SERES_QUERIDOS_TERCERIZADA 1) son de ser
+ *   querido, así que toda SALIDA con `asistencia_id` es del caso. El motivo se
+ *   devuelve igual para que la pantalla lo nombre cuando no es el común.
+ * - No se devuelve `referencia_texto`: está vacía en las 41, es una columna que
+ *   el módulo de portería no llena. Pedirla solo daría una columna de guiones.
+ * - `registrado_at` se formatea en SQL. Es un DATETIME y el pool no usa
+ *   dateStrings, así que devuelto como objeto Express lo serializa en UTC: una
+ *   salida de las 14:30 llegaría como 19:30Z y la pantalla mostraría la hora
+ *   corrida, o el día anterior si fue de madrugada.
+ *
+ * Acá solo se LEE `por_eventos`, del módulo de Portería: ni se escribe ni se
+ * toca su esquema.
+ */
+async function salidasPorteria(req, res, next) {
+  try {
+    const [[a]] = await db.query('SELECT id FROM asistencias WHERE id = ?', [req.params.id])
+    if (!a) return res.status(404).json({ mensaje: 'Asistencia no encontrada' })
+
+    const [filas] = await db.query(
+      `SELECT DATE_FORMAT(e.registrado_at, '%Y-%m-%d %H:%i') AS registrado_at,
+              e.registrado_por,
+              e.placa,
+              e.conductor_nombre,
+              e.empresa,
+              e.kilometraje,
+              e.observaciones,
+              e.inconsistente,
+              e.inconsistencia_tipo,
+              m.codigo AS motivo_codigo,
+              m.nombre AS motivo_nombre
+         FROM por_eventos e
+         JOIN por_motivos m ON m.id = e.motivo_id
+        WHERE e.asistencia_id = ?
+          AND e.sentido = 'SALIDA'
+          AND e.anulado = 0
+        ORDER BY e.registrado_at ASC, e.id ASC`, [req.params.id])
+
+    // La mayoría de los casos no tiene ningún evento de portería (41 salidas en
+    // ~500 asistencias): el módulo es nuevo y no todo caso mueve vehículo. No es
+    // un error, se responde la lista vacía y el F-90 no pinta el bloque.
+    const salidas = []
+    for (const f of filas) {
+      // En serie y no con Promise.all a propósito: son una o dos filas, y
+      // cuando las dos salidas las registró el mismo portero —lo habitual— la
+      // segunda sale del caché en vez de abrir un segundo bind LDAP.
+      salidas.push({
+        registrado_at:       f.registrado_at,
+        registrado_por:      f.registrado_por,
+        registrado_nombre:   await nombreDePortero(f.registrado_por),
+        placa:               f.placa,
+        conductor_nombre:    f.conductor_nombre,
+        empresa:             f.empresa,
+        kilometraje:         f.kilometraje,
+        observaciones:       f.observaciones,
+        inconsistente:       f.inconsistente,
+        inconsistencia_tipo: f.inconsistencia_tipo,
+        motivo_codigo:       f.motivo_codigo,
+        motivo_nombre:       f.motivo_nombre,
+      })
+    }
+
+    res.json({ salidas })
+  } catch (err) { next(err) }
+}
+
 async function obtenerHistorial(req, res, next) {
   try {
     const { id } = req.params
@@ -1408,7 +1501,7 @@ async function avanzarPorEvento(asistenciaId, destino, { usuario, nombre, coment
   }
 }
 
-module.exports = { ordenServicioErp, r34DeLaAsistencia, ingresoPorteria, listar, resumen, obtener, rolDelConductor, tieneVelacion, obtenerHistorial, obtenerEtapa, crear, asignarActores, cambiarEstado, guardarEtapa, aprobar, agregarNota, desistir, avanzarPorEvento,
+module.exports = { ordenServicioErp, r34DeLaAsistencia, ingresoPorteria, salidasPorteria, listar, resumen, obtener, rolDelConductor, tieneVelacion, obtenerHistorial, obtenerEtapa, crear, asignarActores, cambiarEstado, guardarEtapa, aprobar, agregarNota, desistir, avanzarPorEvento,
   // Se exportan para probarlos: de ellos depende que un caso pueda avanzar, y
   // equivocarse deja a alguien pidiendo un formato que no puede llenar.
   hayVehiculoQueDesinfectar, requisitosEfectivos,
