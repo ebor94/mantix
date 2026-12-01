@@ -17,6 +17,26 @@ const certificadoValido = v => RE_CERTIFICADO.test(String(v ?? '').trim())
 // servidor para que la regla no dependa de la pantalla desde la que se guarde.
 const normalizarNombre = v => String(v ?? '').trim().toUpperCase()
 
+/**
+ * El documento del Ser Querido se guarda crudo, tal como lo escribió el asesor:
+ * «31.856.441», «31856441 » y «31856441» son el mismo documento y así entraron.
+ *
+ * Esto normaliza solo para comparar —mayúsculas y sin separadores—. Lo guardado
+ * no se toca: reescribir las filas históricas no arregla nada y sí cambiaría lo
+ * que se ve en actas y listados de casos ya cerrados.
+ */
+const normalizarDocumento = v => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+
+/**
+ * Estados en los que un caso ya no «ocupa» el documento del Ser Querido.
+ *
+ * Son las dos salidas de un caso que no se va a prestar, y la que ya usan en la
+ * práctica: el duplicado se creó por error, se desiste el viejo y se vuelve a
+ * crear. CERRADO no está en la lista a propósito —un Ser Querido muere una sola
+ * vez, así que un segundo caso sobre un documento ya cerrado es un duplicado—.
+ */
+const ESTADOS_QUE_LIBERAN_DOCUMENTO = ['DESISTIDO', 'RECHAZADO']
+
 // Tipo de traslado: define la tarifa y a quién se le avisa la orden de
 // servicio. Local y medicina legal tienen precio fijo; el intermunicipal se
 // acuerda con el proveedor.
@@ -763,6 +783,47 @@ async function crear(req, res, next) {
         campo: 'tipo_traslado',
       })
 
+    /**
+     * Un mismo Ser Querido no puede tener dos casos vivos a la vez. Ya pasó con
+     * el documento 31856441: quedaron dos asistencias abiertas y cada equipo
+     * trabajó la suya, así que la familia terminó con dos expedientes del mismo
+     * servicio y dos trazas de formatos que nadie sabe cuál vale.
+     *
+     * Va antes del bucle que genera el código para no quemar un consecutivo
+     * H360 en un caso que no se va a crear: los códigos salen de MAX(), y un
+     * hueco se nota en la numeración que la familia ve en los documentos.
+     *
+     * No es un UNIQUE en la tabla a propósito: hoy ya hay cuatro documentos
+     * repetidos (tres limpiados a punta de desistir, que es la salida legítima)
+     * y un índice único además haría colisionar entre sí las identificaciones
+     * vacías, que la columna admite.
+     */
+    const documento = normalizarDocumento(identificacion)
+    if (documento) {
+      const [yaExiste] = await db.query(
+        `SELECT id, codigo, estado, nombre_ser_querido
+           FROM asistencias
+          WHERE estado NOT IN (${ESTADOS_QUE_LIBERAN_DOCUMENTO.map(() => '?').join(', ')})
+            AND UPPER(REGEXP_REPLACE(COALESCE(identificacion, ''), '[^0-9A-Za-z]', '')) = ?
+          ORDER BY id DESC
+          LIMIT 1`,
+        [...ESTADOS_QUE_LIBERAN_DOCUMENTO, documento]
+      )
+      if (yaExiste.length) {
+        const otra = yaExiste[0]
+        // 409 y no 400: el dato no está mal escrito, choca con algo que ya
+        // existe. Y se devuelve cuál es, para que la pantalla pueda mandar a la
+        // persona a ese caso en vez de dejarla buscándolo a mano.
+        return res.status(409).json({
+          mensaje: `Ya existe una asistencia con el documento ${String(identificacion).trim()}: ` +
+                   `${otra.codigo} (${otra.estado}) — ${otra.nombre_ser_querido}. ` +
+                   'Si la anterior se creó por error, hay que desistirla antes de crear esta.',
+          campo: 'identificacion',
+          asistencia: otra,
+        })
+      }
+    }
+
     // Reintenta hasta 3 veces si el codigo generado colisiona (race condition
     // entre asesores creando simultaneamente).
     let result, codigo
@@ -1360,6 +1421,10 @@ module.exports = { ordenServicioErp, r34DeLaAsistencia, ingresoPorteria, listar,
   // transición cierra el formato y deja el caso trabado en el estado, sin que
   // nada lo advierta.
   ESTADOS_POR_ROL, ETAPAS_POR_ROL, ETAPAS_PARA_CERRAR, TRANSICIONES,
+  // La regla de «un documento, un caso vivo». Se exportan para que las pruebas
+  // fijen qué estados liberan el documento: sumar CERRADO a esa lista volvería
+  // a permitir dos expedientes del mismo Ser Querido sin que nada avise.
+  normalizarDocumento, ESTADOS_QUE_LIBERAN_DOCUMENTO,
   // El caché de nombres de portería se exporta solo para que las pruebas lo
   // vacíen entre casos: vive en el módulo, así que sin limpiarlo una prueba
   // heredaría el nombre que resolvió la anterior y la del caché pasaría sola.
