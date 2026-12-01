@@ -763,11 +763,30 @@ function contratosValidos(contratos) {
   return [...vistos]
 }
 
+/* El contratante de la orden, solo para la ficha del prospecto (spec
+   2026-12-01): el cotizante de salas_ordenes, con las mismas expresiones de la
+   cabecera del R-34 (CONSULTA_R34_CABECERA), que en producción ya se comprobó
+   contra el formato impreso. Como el R-34, toma la primera fila del contrato.
+   Salas no lo pide: sin esta opción la consulta es la de siempre. */
+const CONTRATANTE_COLUMNAS = `,
+       ct.contratante, ct.contratante_telefono`
+const CONTRATANTE_APPLY = `
+  OUTER APPLY (SELECT TOP 1
+                 LTRIM(RTRIM(
+                   LTRIM(RTRIM(ISNULL(so.nombres_cotizante, ''))) + ' ' +
+                   LTRIM(RTRIM(ISNULL(so.primer_apellido_cotizante, ''))) + ' ' +
+                   LTRIM(RTRIM(ISNULL(so.segundo_apellido_cotizante, ''))))) AS contratante,
+                 LTRIM(RTRIM(COALESCE(NULLIF(RTRIM(so.telefonos_cotizante), ''),
+                                      NULLIF(RTRIM(so.telefono_servicio), ''),
+                                      NULLIF(RTRIM(so.telefonos_reclama), ''), ''))) AS contratante_telefono
+                 FROM salas_ordenes so
+                WHERE so.orden_servicio = o.orden_servicio) ct`
+
 /* La orden (tipo_documento 50) de cada contrato, con su primera exequia (el
    servicio 170, como en el R-34) y el servicio de destino final elegido como
    en la licencia de inhumación. Las fechas salen como texto: un Date se
    serializaría en UTC y en Bogotá caería el día anterior. */
-function consultaResumen(parametros) {
+function consultaResumen(parametros, conContratante = false) {
   return `
 SELECT o.orden_servicio,
        RTRIM(o.descripcion_tipos_servicio)       AS tipo_servicio,
@@ -779,7 +798,7 @@ SELECT o.orden_servicio,
        LTRIM(RTRIM(CASE WHEN CHARINDEX('-', ex.observacion) > 0
                         THEN LEFT(ex.observacion, CHARINDEX('-', ex.observacion) - 1)
                         ELSE ex.observacion END)) AS exequia_hora_cruda,
-       RTRIM(${LUGAR_DESTINO_FINAL}) AS destino_lugar
+       RTRIM(${LUGAR_DESTINO_FINAL}) AS destino_lugar${conContratante ? CONTRATANTE_COLUMNAS : ''}
   FROM salas_ordenes_view o
   OUTER APPLY (SELECT TOP 1 d.fecha, d.observacion, RTRIM(t.nombre) AS tercero_nombre
                  FROM salas_ordenes_detalle d
@@ -792,12 +811,12 @@ SELECT o.orden_servicio,
                  LEFT JOIN terceros t ON t.compania = 1 AND CAST(t.tercero AS varchar(30)) = d.tercero
                 WHERE d.orden_servicio = o.orden_servicio
                   AND s.servicio_categoria = 4 AND d.servicio <> '104'
-                ORDER BY CASE WHEN t.nombre IS NOT NULL THEN 0 ELSE 1 END, d.contador) df
+                ORDER BY CASE WHEN t.nombre IS NOT NULL THEN 0 ELSE 1 END, d.contador) df${conContratante ? CONTRATANTE_APPLY : ''}
  WHERE o.tipo_documento = 50
    AND o.orden_servicio IN (${parametros})`
 }
 
-function armarResumen(fila) {
+function armarResumen(fila, conContratante = false) {
   const codigo = textoONull(fila.destino_codigo)
   const tipo = codigo ? (DESTINO_FINAL[codigo] || codigo) : null
   const lugar = textoONull(fila.destino_lugar)
@@ -806,13 +825,20 @@ function armarResumen(fila) {
     hora:  normalizarHora(fila.exequia_hora_cruda),
     lugar: textoONull(fila.exequia_lugar),
   }
-  return {
+  const resumen = {
     tipo_servicio: textoONull(fila.tipo_servicio),
     convenio:      textoONull(fila.convenio),
     destino_final: tipo || lugar ? { tipo, lugar } : null,
     observaciones: textoONull(fila.observaciones),
     exequia:       exequia.fecha || exequia.hora || exequia.lugar ? exequia : null,
   }
+  if (conContratante) {
+    // Sin segundo apellido quedan dos espacios en medio del nombre (como en el R-34).
+    const nombre = textoONull(String(fila.contratante ?? '').replace(/\s+/g, ' '))
+    const telefono = textoONull(fila.contratante_telefono)
+    resumen.contratante = nombre || telefono ? { nombre, telefono } : null
+  }
+  return resumen
 }
 
 /**
@@ -823,8 +849,11 @@ function armarResumen(fila) {
  * Devuelve un objeto con el contrato (sin espacios) como clave; un contrato
  * que el ERP no conoce no aparece. Sin contratos válidos devuelve {} sin pedir
  * la conexión. Con más de TOPE_RESUMEN lanza malUso (400) antes de conectar.
+ *
+ * Con { conContratante: true } (ficha del prospecto, spec 2026-12-01) cada
+ * orden trae además contratante: { nombre, telefono } o null.
  */
-async function resumenServicios(contratos) {
+async function resumenServicios(contratos, { conContratante = false } = {}) {
   const validos = contratosValidos(contratos)
   if (!validos.length) return {}
   if (validos.length > TOPE_RESUMEN)
@@ -834,13 +863,13 @@ async function resumenServicios(contratos) {
   validos.forEach((c, i) => p.texto(`p_c${i}`, 'contrato', MAX_CONTRATO, c))
   const pool = await obtenerPool()
   const r = await p.atarA(pool.request())
-    .query(consultaResumen(validos.map((_, i) => `@p_c${i}`).join(', ')))
+    .query(consultaResumen(validos.map((_, i) => `@p_c${i}`).join(', '), conContratante))
 
   const resumen = {}
   for (const fila of r.recordset) {
     const contrato = String(fila.orden_servicio ?? '').trim()
     if (!contrato || resumen[contrato]) continue      // dos filas del mismo contrato: vale la primera
-    resumen[contrato] = armarResumen(fila)
+    resumen[contrato] = armarResumen(fila, conContratante)
   }
   return resumen
 }

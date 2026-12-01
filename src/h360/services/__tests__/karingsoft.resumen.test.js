@@ -227,3 +227,45 @@ describe('resumenServicios: cómo entrega cada orden', () => {
     expect(Object.keys(r)).toEqual(['42652'])
   })
 })
+
+describe('resumenServicios: contratante de la orden (ficha del prospecto)', () => {
+  test('sin la opción, la consulta no lee el cotizante y la orden no trae contratante', async () => {
+    filas = [FILA()]
+    const r = await ks.resumenServicios(['42652'])
+    expect(consultas[0].sql).not.toMatch(/cotizante|salas_ordenes so\b|\bct\./)
+    expect(r['42652']).not.toHaveProperty('contratante')
+  })
+
+  test('con la opción, lee el cotizante de salas_ordenes con las expresiones del R-34', async () => {
+    await ks.resumenServicios(['42652'], { conContratante: true })
+    const sql = plano(consultas[0].sql)
+    expect(sql).toMatch(/OUTER APPLY \(SELECT TOP 1 .* FROM salas_ordenes so WHERE so\.orden_servicio = o\.orden_servicio\) ct/)
+    expect(sql).toMatch(/ISNULL\(so\.nombres_cotizante, ''\).*ISNULL\(so\.primer_apellido_cotizante, ''\).*ISNULL\(so\.segundo_apellido_cotizante, ''\)/)
+    expect(sql).toContain("COALESCE(NULLIF(RTRIM(so.telefonos_cotizante), ''), NULLIF(RTRIM(so.telefono_servicio), ''), NULLIF(RTRIM(so.telefonos_reclama), ''), '')")
+    expect(sql).toMatch(/AS destino_lugar, ct\.contratante, ct\.contratante_telefono FROM salas_ordenes_view o/)
+  })
+
+  test('con la opción el filtro de la orden sigue siendo el último WHERE, y solo lee', async () => {
+    await ks.resumenServicios(['A-1', 'A-2'], { conContratante: true })
+    const where = whereExterior(consultas[0].sql)
+    expect(where).toMatch(/o\.tipo_documento = 50/)
+    expect(where).toMatch(/o\.orden_servicio IN \(@p_c0, @p_c1\)/)
+    expect(consultas[0].sql).not.toMatch(/\b(INSERT|UPDATE|DELETE|MERGE|ALTER)\b/i)
+    expect(nombresEnSql(consultas[0].sql)).toEqual(nombresAtados(consultas[0].params))
+  })
+
+  test('entrega el contratante con los espacios colapsados', async () => {
+    filas = [FILA({ contratante: 'MARTA  GOMEZ RUIZ ', contratante_telefono: ' 3001234567 ' })]
+    const r = await ks.resumenServicios(['42652'], { conContratante: true })
+    expect(r['42652'].contratante).toEqual({ nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' })
+    expect(r['42652'].convenio).toBe('COOMEVA')
+  })
+
+  test('sin nombre ni teléfono el contratante es null; con uno solo conserva ese', async () => {
+    filas = [FILA({ orden_servicio: 'A', contratante: '  ', contratante_telefono: '' }),
+             FILA({ orden_servicio: 'B', contratante: null, contratante_telefono: '3001234567' })]
+    const r = await ks.resumenServicios(['A', 'B'], { conContratante: true })
+    expect(r.A.contratante).toBeNull()
+    expect(r.B.contratante).toEqual({ nombre: null, telefono: '3001234567' })
+  })
+})
