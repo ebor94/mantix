@@ -4,7 +4,13 @@
  * de una asistencia. Token de 6 dígitos, TTL 30 min, un solo uso.
  */
 const db = require('../config/db')
-const { rolDelConductor } = require('./asistencias.controller')
+// La regla de «un documento, un caso vivo» se importa de donde vive la
+// creación en vez de repetirse acá: si algún día cambia qué estados liberan el
+// documento, tiene que cambiar en un solo sitio o las dos puertas —crear y
+// editar el F-01— empezarían a aplicar reglas distintas sin que nada avise.
+const {
+  rolDelConductor, normalizarDocumento, ESTADOS_QUE_LIBERAN_DOCUMENTO,
+} = require('./asistencias.controller')
 const { normalizarFechaHora } = require('../utils/fecha_hora')
 const { notificarAsignacion } = require('../services/asignacionExterna.service')
 const gchat = require('../services/googleChat.service')
@@ -245,6 +251,53 @@ async function actualizarF01(req, res, next) {
             campo: 'fecha_hora_encuentro',
           })
         updates.fecha_hora_encuentro = normalizada
+      }
+    }
+
+    /**
+     * Un mismo Ser Querido no puede tener dos casos vivos a la vez, y editar el
+     * F-01 es la otra puerta por la que se cuela el duplicado: con un token de
+     * reapertura se puede cambiarle la identificación a un caso y dejarla igual
+     * a la de otro que sigue vivo. Es lo que pasó con el documento 31856441,
+     * que terminó con dos expedientes abiertos del mismo servicio y dos trazas
+     * de formatos sin saber cuál valía.
+     *
+     * La diferencia con la creación —y lo que hay que no perder nunca— es el
+     * `id <> ?`: la pantalla manda todos los campos del F-01 en cada guardado,
+     * así que sin excluir el propio caso cualquier guardado chocaría consigo
+     * mismo y nadie podría corregir ni una coma del F-01.
+     */
+    if (updates.identificacion !== undefined) {
+      const documento = normalizarDocumento(updates.identificacion)
+      // Si el documento que llega es el que ya tenía, no hay nada que
+      // comprobar: ese es el caso corriente —se guarda el F-01 por otro campo—
+      // y no vale gastarle una consulta a la base.
+      if (documento && documento !== normalizarDocumento(previa.identificacion)) {
+        const [yaExiste] = await db.query(
+          `SELECT id, codigo, estado, nombre_ser_querido
+             FROM asistencias
+            WHERE estado NOT IN (${ESTADOS_QUE_LIBERAN_DOCUMENTO.map(() => '?').join(', ')})
+              AND id <> ?
+              AND UPPER(REGEXP_REPLACE(COALESCE(identificacion, ''), '[^0-9A-Za-z]', '')) = ?
+            ORDER BY id DESC
+            LIMIT 1`,
+          [...ESTADOS_QUE_LIBERAN_DOCUMENTO, id, documento]
+        )
+        if (yaExiste.length) {
+          const otra = yaExiste[0]
+          // 409 y no el 400 del resto de los campos de este formato: el dato no
+          // está mal escrito, choca con un caso que ya existe. Y se devuelve
+          // cuál es, con la misma forma que usa la creación, para que la
+          // pantalla reuse el mismo manejo y pueda mandar a la persona a ese
+          // caso en vez de dejarla buscándolo a mano en el listado.
+          return res.status(409).json({
+            mensaje: `Ya existe una asistencia con el documento ${String(updates.identificacion).trim()}: ` +
+                     `${otra.codigo} (${otra.estado}) — ${otra.nombre_ser_querido}. ` +
+                     'Si el otro se creó por error, hay que desistirlo antes de guardar este documento acá.',
+            campo: 'identificacion',
+            asistencia: otra,
+          })
+        }
       }
     }
 
