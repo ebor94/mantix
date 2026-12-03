@@ -10,9 +10,10 @@
  */
 const { Op, QueryTypes } = require('sequelize');
 const {
-  sequelize, SvVenta, SvVentaItem, SvVentaCambio, SvProducto, SvProspectoProducto, SvUsuario
+  sequelize, SvVenta, SvVentaItem, SvVentaCambio, SvProducto, SvProspectoProducto, SvUsuario, SvProspecto
 } = require('../models');
 const { hoyBogotaISO } = require('../utils/fechas');
+const { registrarCambios } = require('./cambiosDatos.service');
 
 const TOTAL_MAXIMO = 999999999999; // venta_total es DECIMAL(14,2)
 
@@ -92,6 +93,16 @@ async function yaRegistrada(clave) {
   return !!(await SvVenta.findOne({ where: { venta_clave: clave }, attributes: ['venta_id'] }));
 }
 
+// El día de pago es del cliente (spec 2026-12-03): se guarda en el prospecto, y el cambio
+// queda en el registro de cambios a nombre de quien registra la venta.
+async function guardarDiaPago(prospecto, dia, usuarioId, transaction) {
+  await SvProspecto.update({ prosp_dia_pago: dia }, { where: { prosp_id: prospecto.prosp_id }, transaction });
+  await registrarCambios({
+    entidad: 'prospecto', entidadId: prospecto.prosp_id, usrId: usuarioId, campos: ['prosp_dia_pago'],
+    antes: { prosp_dia_pago: prospecto.prosp_dia_pago }, despues: { prosp_dia_pago: dia }, transaction
+  });
+}
+
 async function registrarAlCerrar({ prospecto, gestId, estadoNuevo, venta, usuarioId, transaction }) {
   const aplica = !!prospecto && !!estadoNuevo?.estado_es_ganado
     && await areaRegistraVentas(prospecto.prosp_area_id, transaction);
@@ -104,6 +115,8 @@ async function registrarAlCerrar({ prospecto, gestId, estadoNuevo, venta, usuari
   }
 
   const { porId, total } = await validarItems(venta.items, prospecto.prosp_area_id, transaction);
+  // GenFlow ya lo exige; este aviso es para quien tenga abierta una versión vieja.
+  if (!venta.dia_pago) throw invalida('Escoge el día de pago. Si no ves ese campo, recarga GenFlow');
   const ofrecido = await preciosOfrecidos(prospecto.prosp_id, porId, transaction);
   const v = await crearUnaVez({
     venta_prosp_id: prospecto.prosp_id,
@@ -116,6 +129,7 @@ async function registrarAlCerrar({ prospecto, gestId, estadoNuevo, venta, usuari
     venta_created_by: usuarioId
   }, transaction);
   await SvVentaItem.bulkCreate(filasDe(v.venta_id, venta.items, ofrecido), { transaction });
+  await guardarDiaPago(prospecto, venta.dia_pago, usuarioId, transaction);
   return v;
 }
 

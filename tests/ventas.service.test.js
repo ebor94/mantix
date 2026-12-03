@@ -5,6 +5,8 @@ jest.mock('../src/sv/models', () => ({
   SvVentaCambio: { create: jest.fn(), count: jest.fn() },
   SvProducto: { findOne: jest.fn(), findAll: jest.fn() },
   SvProspectoProducto: { findAll: jest.fn() },
+  SvProspecto: { update: jest.fn() },
+  SvCambioDato: { bulkCreate: jest.fn() },
   SvUsuario: {}
 }));
 jest.mock('../src/sv/utils/fechas', () => ({ ...jest.requireActual('../src/sv/utils/fechas'), hoyBogotaISO: () => '2026-11-24' }));
@@ -41,7 +43,7 @@ const filas = () => M.SvVentaItem.bulkCreate.mock.calls[0][0];
 
 describe('registrarAlCerrar', () => {
   const cerrar = (extra = {}) => ventas.registrarAlCerrar({
-    prospecto: PROSPECTO, gestId: 77, estadoNuevo: GANADO, venta: { clave: CLAVE, items: ITEMS }, usuarioId: 7, transaction: t, ...extra
+    prospecto: PROSPECTO, gestId: 77, estadoNuevo: GANADO, venta: { clave: CLAVE, items: ITEMS, dia_pago: 15 }, usuarioId: 7, transaction: t, ...extra
   });
 
   test('guarda la venta del dueño con el total calculado y la fecha de Colombia', async () => {
@@ -65,7 +67,7 @@ describe('registrarAlCerrar', () => {
 
   test('el precio ofrecido sale del interés; si no hay, del catálogo; sin precio queda null', async () => {
     M.SvProspectoProducto.findAll.mockResolvedValue([{ pp_prod_id: 10, pp_precio_ofrecido: '8000000.00' }]);
-    await cerrar({ venta: { clave: CLAVE, items: [...ITEMS, { prod_id: 12, cantidad: 1, precio_unitario: 900000, vi_precio_ofrecido: 5 }] } });
+    await cerrar({ venta: { clave: CLAVE, items: [...ITEMS, { prod_id: 12, cantidad: 1, precio_unitario: 900000, vi_precio_ofrecido: 5 }], dia_pago: 15 } });
     expect(filas()).toEqual([
       { vi_venta_id: 40, vi_prod_id: 10, vi_cantidad: 2, vi_precio_ofrecido: '8000000.00', vi_precio_unitario: 8500000 },
       { vi_venta_id: 40, vi_prod_id: 11, vi_cantidad: 1, vi_precio_ofrecido: '4785000.00', vi_precio_unitario: 4785000 },
@@ -130,6 +132,41 @@ describe('registrarAlCerrar', () => {
     expect(await error(cerrar())).toBe(choque);
     expect(choque.code).toBeUndefined();
   });
+  test('guarda el día de pago en el cliente y deja el cambio en el registro, en la transacción', async () => {
+    await cerrar({ prospecto: { ...PROSPECTO, prosp_dia_pago: 5 } });
+    expect(M.SvProspecto.update).toHaveBeenCalledWith({ prosp_dia_pago: 15 }, { where: { prosp_id: 900 }, transaction: t });
+    expect(M.SvCambioDato.bulkCreate).toHaveBeenCalledWith([{
+      cd_entidad: 'prospecto', cd_entidad_id: 900, cd_campo: 'prosp_dia_pago', cd_antes: '5', cd_despues: '15', cd_usr_id: 7
+    }], { transaction: t });
+  });
+
+  test('el primer día también queda en el registro, a nombre de quien registra la venta', async () => {
+    await cerrar({ usuarioId: 3 });
+    expect(M.SvCambioDato.bulkCreate.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ cd_campo: 'prosp_dia_pago', cd_antes: null, cd_despues: '15', cd_usr_id: 3 })
+    ]);
+  });
+
+  test('cerrar de nuevo con el mismo día no deja registro', async () => {
+    await cerrar({ prospecto: { ...PROSPECTO, prosp_dia_pago: 15 } });
+    expect(M.SvProspecto.update).toHaveBeenCalledTimes(1);
+    expect(M.SvCambioDato.bulkCreate).not.toHaveBeenCalled();
+  });
+
+  test('sin día de pago → VALIDATION_ERROR con el aviso de recargar, y no guarda nada', async () => {
+    const e = await error(cerrar({ venta: { clave: CLAVE, items: ITEMS } }));
+    expect(e.code).toBe('VALIDATION_ERROR');
+    expect(e.message).toBe('Escoge el día de pago. Si no ves ese campo, recarga GenFlow');
+    expect(M.SvVenta.create).not.toHaveBeenCalled();
+    expect(M.SvProspecto.update).not.toHaveBeenCalled();
+  });
+
+  test('si la venta no se guarda, el día tampoco', async () => {
+    M.SvVenta.create.mockRejectedValue(new Error('db caída'));
+    await error(cerrar());
+    expect(M.SvProspecto.update).not.toHaveBeenCalled();
+    expect(M.SvCambioDato.bulkCreate).not.toHaveBeenCalled();
+  });
 });
 
 describe('yaRegistrada', () => {
@@ -142,7 +179,7 @@ describe('yaRegistrada', () => {
   test('el error es el mismo de registrarAlCerrar', async () => {
     M.SvVenta.create.mockRejectedValue(Object.assign(new Error('Validation error'), { name: 'SequelizeUniqueConstraintError' }));
     const alCerrar = await error(ventas.registrarAlCerrar({
-      prospecto: PROSPECTO, gestId: 77, estadoNuevo: GANADO, venta: { clave: CLAVE, items: ITEMS }, usuarioId: 7, transaction: t
+      prospecto: PROSPECTO, gestId: 77, estadoNuevo: GANADO, venta: { clave: CLAVE, items: ITEMS, dia_pago: 15 }, usuarioId: 7, transaction: t
     }));
     const e = ventas.errorYaRegistrada();
     expect([e.code, e.message]).toEqual([alCerrar.code, alCerrar.message]);

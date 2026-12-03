@@ -5,16 +5,18 @@
 const { Op, fn, col, literal } = require('sequelize');
 const {
   sequelize, SvProspecto, SvProspectoProducto, SvProducto, SvPersona, SvUsuario, SvEstado,
-  SvFuente, SvPunto, SvLista, SvGestion, SvResultado, SvEmpresa
+  SvFuente, SvPunto, SvLista, SvGestion, SvResultado, SvEmpresa, SvArea
 } = require('../models');
 const { aISO, hoyISO, rangoDia } = require('../utils/fechas');
 const ventas = require('./ventas.service');
 const { registrarCambios, textoProductos } = require('./cambiosDatos.service');
+const { AREAS } = require('../config/constants');
+const { ESTADO_DESCARTADO } = require('../utils/motivosNoCompra');
 
 // Datos del prospecto que quedan en el registro de cambios. La próxima gestión no:
 // ya deja rastro en las gestiones y cambia con cada agendamiento.
 const CAMPOS_REGISTRADOS = ['prosp_prioridad', 'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id',
-                            'prosp_orden_servicio'];
+                            'prosp_orden_servicio', 'prosp_dia_pago'];
 
 // Punto y fuente se registran con su nombre, no con el id.
 const CON_NOMBRE = [
@@ -282,11 +284,22 @@ async function preciosVigentes(prodIds, transaction) {
   ]));
 }
 
+async function areaEsPrenec(areaId) {
+  const area = await SvArea.findByPk(areaId, { attributes: ['area_codigo'] });
+  return area?.area_codigo === AREAS.PRENEC;
+}
+
 async function crear(payload, asesorId) {
   // Donde se registra la venta, un contrato se cierra con una gestión, no al crear el cliente.
-  const estado = await SvEstado.findByPk(payload.prosp_estado_id, { attributes: ['estado_es_ganado'] });
+  const estado = await SvEstado.findByPk(payload.prosp_estado_id, { attributes: ['estado_es_ganado', 'estado_codigo'] });
   if (estado?.estado_es_ganado && await ventas.areaRegistraVentas(payload.prosp_area_id)) {
     const e = new Error('Un cliente nuevo no puede quedar cerrado: créalo y cierra el contrato con una gestión');
+    e.code = 'VALIDATION_ERROR';
+    throw e;
+  }
+  // En Prenecesidad, descartar pide el motivo de no compra, que se anota con una gestión (spec 2026-12-03).
+  if (estado?.estado_codigo === ESTADO_DESCARTADO && await areaEsPrenec(payload.prosp_area_id)) {
+    const e = new Error('Un cliente nuevo no puede quedar descartado: créalo y descártalo con una gestión para anotar el motivo');
     e.code = 'VALIDATION_ERROR';
     throw e;
   }
@@ -339,7 +352,7 @@ async function actualizar(id, payload, usrId) {
   // Solo campos editables vía PUT (no usar para cambiar estado — eso va por gestiones)
   const editables = ['prosp_prox_gestion_fecha', 'prosp_prox_gestion_hora', 'prosp_prioridad',
                      'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id',
-                     'prosp_orden_servicio'];
+                     'prosp_orden_servicio', 'prosp_dia_pago'];
   const data = {};
   for (const k of editables) if (payload[k] !== undefined) data[k] = payload[k];
   // Borrar el número de orden lo deja en null, no en texto vacío.
