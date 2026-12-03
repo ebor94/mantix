@@ -80,10 +80,12 @@ const limiter = rateLimit({
   // Portería: las casetas de una sede pueden compartir IP; el módulo aplica su propio límite en el login.
   // Agenda de Masajes: toda una sede sale por una IP; el módulo limita por usuario (y por cuenta en el login).
   // Duelo Animal: los operadores móviles comparten IP entre muchos inscritos; el módulo aplica sus propios límites.
+  // Noche de Velitas: los operadores móviles comparten IP; el módulo aplica sus propios límites.
   // Horno INCOL: varios operadores de planta salen por la misma IP; el módulo aplica su propio límite en el login.
   skip: (req) => req.originalUrl.startsWith('/api/trk/') || req.originalUrl.startsWith('/api/bigday/')
     || req.originalUrl.startsWith('/api/porteria/') || req.originalUrl.startsWith('/api/masajes/')
     || req.originalUrl.startsWith('/api/duelo/') || req.originalUrl.startsWith('/api/horno/')
+    || req.originalUrl.startsWith('/api/velitas/')
 });
 app.use('/api/', limiter);
 
@@ -97,6 +99,8 @@ app.use('/api/bigday', express.urlencoded({ limit: '10kb', extended: false })); 
 require('./masajes/middleware/parsers').montarParsersMasajes(app);
 // Duelo Animal: parsers de 10 KB + sus errores (413 / JSON inválido) con el contrato del módulo
 require('./duelo/middleware/parsers').montarParsersDuelo(app);
+// Noche de Velitas: parsers de 10 KB + sus errores con el contrato del módulo
+require('./velitas/middleware/parsers').montarParsersVelitas(app);
 // Mantix evidencias: upload de archivos en base64 puede llegar a ~55 MB (25 MB binario x 2 archivos + overhead base64)
 app.use(/^\/api\/mantenimientos\/\d+\/upload-evidencias$/, express.json({ limit: '60mb' }));
 // Mantix rutinas: pre-ejecución pública puede traer fotos y firma en base64 (hasta 10 fotos x ~1.5MB cada una + firma)

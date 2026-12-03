@@ -1,0 +1,126 @@
+// Flujo completo contra MySQL de prueba (npm run velitas:db:test): registro → pendiente → aprobación →
+// pantalla → rechazo. Fotos reales procesadas con Sharp en una carpeta temporal.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const express = require('express');
+const request = require('supertest');
+const { servir, cerrarServidores } = require('../../testing/servidorPrueba');
+const { crearBdDePrueba, abrirConexion } = require('../testing/bd');
+const { crearRouterVelitas } = require('../routes');
+const { CONFIG, ORIGEN } = require('../testing/appPrueba');
+const { aplicarMigraciones } = require('../scripts/migrador');
+const img = require('../testing/imagenes');
+
+jest.mock('../../utils/logger', () => ({ error: jest.fn(), warn: jest.fn(), info: jest.fn() }));
+
+const API = '/api/velitas/v1';
+let bd;
+let dir;
+let app;
+
+beforeAll(() => { bd = crearBdDePrueba(); });
+afterAll(async () => { await bd.cerrar(); });
+beforeEach(async () => {
+  await bd.obtener().query('DELETE FROM velitas_registros');
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'velitas-int-'));
+  const config = { ...CONFIG, fotosPath: dir, maxPorDocumento: 2 };
+  app = express();
+  app.use(express.json());
+  app.use(API, crearRouterVelitas({ bd, obtenerConfig: () => config }));
+});
+afterEach(async () => {
+  await cerrarServidores();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const cliente = async () => request(await servir(app));
+async function registrar({ documento = '1090123456', serQuerido = 'José Pérez', foto } = {}) {
+  return (await cliente()).post(`${API}/registros`).set('Origin', ORIGEN)
+    .field('nombre_completo', 'Ana Pérez').field('documento', documento).field('telefono', '3001234567')
+    .field('nombre_ser_querido', serQuerido).field('acepta_politica', 'true').field('version_politica', 'v-prueba')
+    .field('utm_source', 'facebook')
+    .attach('foto', foto || await img.jpg(900, 1200), { filename: 'f.jpg', contentType: 'image/jpeg' });
+}
+async function token() {
+  const r = await (await cliente()).post(`${API}/panel/login`).set('Origin', ORIGEN).send({ usuario: 'panel', clave: 'clave-de-prueba' });
+  return r.body.data.token;
+}
+const conToken = async (t) => {
+  const c = await cliente();
+  return {
+    get: (ruta) => c.get(`${API}${ruta}`).set('Authorization', `Bearer ${t}`),
+    estado: (id, estado) => c.patch(`${API}/panel/registros/${id}`).set('Authorization', `Bearer ${t}`).send({ estado }),
+  };
+};
+const pantalla = async () => (await (await cliente()).get(`${API}/pantalla/fotos`)).body.data;
+
+test('un registro queda pendiente y no sale en pantalla hasta aprobarlo', async () => {
+  expect((await registrar()).status).toBe(201);
+
+  const t = await token();
+  const panel = await (await conToken(t)).get('/panel/registros');
+  expect(panel.body.data.totales).toEqual({ pendiente: 1, aprobada: 0, rechazada: 0 });
+  const [registro] = panel.body.data.registros;
+  expect(registro).toMatchObject({
+    nombre_completo: 'Ana Pérez', documento: '1090123456', telefono: '3001234567', nombre_ser_querido: 'José Pérez',
+    foto_ancho: 900, foto_alto: 1200, estado: 'pendiente', utm_source: 'facebook',
+  });
+  expect(fs.readdirSync(dir)).toHaveLength(1);
+
+  // Pendiente: ni en la lista ni la foto.
+  expect(await pantalla()).toEqual([]);
+  expect((await (await cliente()).get(`${API}/pantalla/fotos/${registro.id}`)).status).toBe(404);
+  // El panel sí la ve.
+  expect((await (await conToken(t)).get(`/panel/fotos/${registro.id}`)).status).toBe(200);
+
+  // Aprobada: aparece solo con el nombre del ser querido y la foto se sirve.
+  expect((await (await conToken(t)).estado(registro.id, 'aprobada')).status).toBe(200);
+  expect(await pantalla()).toEqual([{ id: registro.id, nombre: 'José Pérez', ancho: 900, alto: 1200 }]);
+  const foto = await (await cliente()).get(`${API}/pantalla/fotos/${registro.id}`);
+  expect(foto.status).toBe(200);
+  expect(foto.headers['content-type']).toBe('image/jpeg');
+
+  // Rechazada después: sale de la pantalla.
+  await (await conToken(t)).estado(registro.id, 'rechazada');
+  expect(await pantalla()).toEqual([]);
+  expect((await (await cliente()).get(`${API}/pantalla/fotos/${registro.id}`)).status).toBe(404);
+});
+
+test('la pantalla las entrega en el orden en que se aprobaron', async () => {
+  await registrar({ serQuerido: 'Primero' });
+  await registrar({ documento: '222222', serQuerido: 'Segundo' });
+  const t = await token();
+  const { registros } = (await (await conToken(t)).get('/panel/registros')).body.data;
+  const id = (n) => registros.find((r) => r.nombre_ser_querido === n).id;
+  await (await conToken(t)).estado(id('Segundo'), 'aprobada');
+  await (await conToken(t)).estado(id('Primero'), 'aprobada');
+  expect((await pantalla()).map((f) => f.nombre)).toEqual(['Segundo', 'Primero']);
+});
+
+test('una misma persona puede registrar varios seres queridos hasta el tope', async () => {
+  expect((await registrar({ serQuerido: 'Uno' })).status).toBe(201);
+  expect((await registrar({ serQuerido: 'Dos' })).status).toBe(201);
+  const r = await registrar({ serQuerido: 'Tres' });
+  expect(r.status).toBe(409);
+  expect(r.body.errores.documento).toMatch(/2 seres queridos/);
+  expect(fs.readdirSync(dir)).toHaveLength(2);
+});
+
+test('una foto ilegible no deja registro ni archivo', async () => {
+  const r = await registrar({ foto: Buffer.from('no soy una foto') });
+  expect(r.status).toBe(422);
+  expect(r.body.errores.foto).toBeDefined();
+  const [[{ n }]] = await bd.obtener().query('SELECT COUNT(*) AS n FROM velitas_registros');
+  expect(Number(n)).toBe(0);
+  expect(fs.readdirSync(dir)).toHaveLength(0);
+});
+
+test('las migraciones son idempotentes', async () => {
+  const conn = await abrirConexion();
+  try {
+    expect(await aplicarMigraciones(conn)).toEqual([]);
+  } finally {
+    await conn.end();
+  }
+});

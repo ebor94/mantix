@@ -31,6 +31,11 @@
     "test:duelo:int": "jest -c jest.duelo-int.config.js --runInBand",
     "duelo:db:test": "docker compose -f src/duelo/testing/docker-compose.yml up -d --wait",
     "duelo:migrate": "node src/duelo/scripts/migrar.js",
+    "test:velitas": "jest src/velitas",
+    "test:velitas:int": "jest -c jest.velitas-int.config.js --runInBand",
+    "velitas:db:test": "docker compose -f src/velitas/testing/docker-compose.yml up -d --wait",
+    "velitas:migrate": "node src/velitas/scripts/migrar.js",
+    "velitas:dev": "node src/velitas/scripts/servidorDesarrollo.js",
     "test:horno": "jest src/horno"
   },
   "jest": {

@@ -1,0 +1,18 @@
+# MySQL 8 efímero para las pruebas de integración de Velitas (npm run velitas:db:test).
+# Puerto 3311 para convivir con Portería (3308), Masajes (3309) y Duelo (3310).
+services:
+  mysql-velitas-test:
+    image: mysql:8.0
+    container_name: mysql-velitas-test
+    environment:
+      MYSQL_ROOT_PASSWORD: velitas_test
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--default-time-zone=+00:00"]
+    ports:
+      - "127.0.0.1:3311:3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-pvelitas_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
