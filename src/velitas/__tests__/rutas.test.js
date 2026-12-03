@@ -137,6 +137,35 @@ describe('panel', () => {
     expect((await auth((await cliente(app)).patch(`${API}/panel/registros/99`)).send({ estado: 'rechazada' })).status).toBe(404);
   });
 
+  test('guarda el encuadre manual o lo vuelve automático', async () => {
+    const { app, deps } = crearAppPrueba();
+    const t = await token(app);
+    const poner = async (cuerpo, id = 4) => (await cliente(app)).put(`${API}/panel/registros/${id}/encuadre`)
+      .set('Authorization', `Bearer ${t}`).send(cuerpo);
+
+    const r = await poner({ encuadre: { zoom: 2.345, x: 40, y: 82.5 } });
+    expect(r.body).toEqual({ success: true, data: { id: 4, encuadre: { zoom: 2.35, x: 40, y: 82.5 } } });
+    expect(deps.repo.guardarEncuadre).toHaveBeenCalledWith(4, { zoom: 2.35, x: 40, y: 82.5 });
+
+    expect((await poner({ encuadre: null })).body.data.encuadre).toBeNull();
+    expect(deps.repo.guardarEncuadre).toHaveBeenLastCalledWith(4, null);
+  });
+
+  test('encuadre inválido: 422; sin token: 401; inexistente: 404', async () => {
+    const { app, deps } = crearAppPrueba();
+    const t = await token(app);
+    const poner = async (cuerpo, id = 4) => (await cliente(app)).put(`${API}/panel/registros/${id}/encuadre`)
+      .set('Authorization', `Bearer ${t}`).send(cuerpo);
+    for (const encuadre of [{ zoom: 0.2, x: 50, y: 50 }, { zoom: 2, x: 120, y: 50 }, { zoom: '2', x: 50, y: 50 }, {}, 'x']) {
+      expect((await poner({ encuadre })).status).toBe(422);
+    }
+    expect((await poner({})).status).toBe(422);
+    expect((await (await cliente(app)).put(`${API}/panel/registros/4/encuadre`).send({ encuadre: null })).status).toBe(401);
+    expect(deps.repo.guardarEncuadre).not.toHaveBeenCalled();
+    deps.repo.guardarEncuadre.mockResolvedValue(false);
+    expect((await poner({ encuadre: null }, 99)).status).toBe(404);
+  });
+
   test('el panel ve fotos en cualquier estado', async () => {
     const { app, deps } = crearAppPrueba();
     const t = await token(app);

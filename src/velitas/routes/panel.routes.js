@@ -2,7 +2,7 @@ const express = require('express');
 const VelitasError = require('../utils/VelitasError');
 const { crearOrigen } = require('../middleware/origen');
 const { firmarToken, credencialesValidas, crearAutenticacion } = require('../middleware/autenticacion');
-const { ESTADOS } = require('../dominio/validaciones');
+const { ESTADOS, validarEncuadre } = require('../dominio/validaciones');
 
 const envolver = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const noEncontrado = (que) => new VelitasError(404, 'NO_ENCONTRADO', `No encontramos ese ${que}`);
@@ -35,6 +35,19 @@ function crearRouterPanel({ obtenerConfig, repo, fotos, limites }) {
     }
     if (!(await repo.cambiarEstado(Number(req.params.id), estado))) throw noEncontrado('registro');
     res.json({ success: true, data: { id: Number(req.params.id), estado } });
+  }));
+
+  // Encuadre manual de la foto en el marco: { encuadre: { zoom, x, y } } o { encuadre: null } (automático).
+  router.put('/registros/:id/encuadre', envolver(async (req, res) => {
+    if (!/^\d+$/.test(req.params.id)) throw noEncontrado('registro');
+    const { ok, encuadre } = validarEncuadre(req.body ? req.body.encuadre : undefined);
+    if (!ok) {
+      throw new VelitasError(422, 'VALIDACION', 'Encuadre inválido', {
+        encuadre: 'Usa { zoom: 0.3–5, x: 0–100, y: 0–100 } o null',
+      });
+    }
+    if (!(await repo.guardarEncuadre(Number(req.params.id), encuadre))) throw noEncontrado('registro');
+    res.json({ success: true, data: { id: Number(req.params.id), encuadre } });
   }));
 
   router.get('/fotos/:id', envolver(async (req, res) => {

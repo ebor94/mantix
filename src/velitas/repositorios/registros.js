@@ -1,6 +1,12 @@
 // Acceso a datos de los registros. Todo el SQL del módulo vive aquí.
 const COLUMNAS_PANEL = `id, nombre_completo, documento, telefono, nombre_ser_querido, foto_ancho, foto_alto,
-  estado, revisado_at, utm_source, utm_campaign, created_at`;
+  encuadre_zoom, encuadre_x, encuadre_y, estado, revisado_at, utm_source, utm_campaign, created_at`;
+
+// mysql2 entrega DECIMAL como texto: las tres columnas se agrupan en { zoom, x, y } numérico, o null.
+function conEncuadre({ encuadre_zoom: zoom, encuadre_x: x, encuadre_y: y, ...fila }) {
+  const encuadre = zoom == null || x == null || y == null ? null : { zoom: Number(zoom), x: Number(x), y: Number(y) };
+  return { ...fila, encuadre };
+}
 
 function crearRepositorioRegistros(bd) {
   async function contarPorDocumento(documento) {
@@ -25,7 +31,8 @@ function crearRepositorioRegistros(bd) {
   // Todo el listado: el panel filtra en el navegador (documento y teléfono nunca viajan en la URL).
   async function listar() {
     const pool = bd.obtener();
-    const [registros] = await pool.query(`SELECT ${COLUMNAS_PANEL} FROM velitas_registros ORDER BY id DESC`);
+    const [filasRegistros] = await pool.query(`SELECT ${COLUMNAS_PANEL} FROM velitas_registros ORDER BY id DESC`);
+    const registros = filasRegistros.map(conEncuadre);
     const [filas] = await pool.query('SELECT estado, COUNT(*) AS n FROM velitas_registros GROUP BY estado');
     const totales = { pendiente: 0, aprobada: 0, rechazada: 0 };
     for (const f of filas) totales[f.estado] = Number(f.n);
@@ -44,6 +51,16 @@ function crearRepositorioRegistros(bd) {
     return res.affectedRows > 0;
   }
 
+  /** Guarda el encuadre manual (o null para volver al automático). Devuelve false si no existe. */
+  async function guardarEncuadre(id, encuadre) {
+    const { zoom = null, x = null, y = null } = encuadre || {};
+    const [res] = await bd.obtener().query(
+      'UPDATE velitas_registros SET encuadre_zoom = ?, encuadre_x = ?, encuadre_y = ? WHERE id = ?',
+      [zoom, x, y, id],
+    );
+    return res.affectedRows > 0;
+  }
+
   async function fotoPorId(id, { soloAprobada = false } = {}) {
     const [filas] = await bd.obtener().query(
       `SELECT id, foto_ruta FROM velitas_registros WHERE id = ?${soloAprobada ? " AND estado = 'aprobada'" : ''}`,
@@ -56,13 +73,14 @@ function crearRepositorioRegistros(bd) {
   // (las recién aprobadas llegan al final y la pantalla las pone al frente).
   async function aprobadasParaPantalla() {
     const [filas] = await bd.obtener().query(
-      `SELECT id, nombre_ser_querido AS nombre, foto_ancho AS ancho, foto_alto AS alto
+      `SELECT id, nombre_ser_querido AS nombre, foto_ancho AS ancho, foto_alto AS alto,
+              encuadre_zoom, encuadre_x, encuadre_y
        FROM velitas_registros WHERE estado = 'aprobada' ORDER BY aprobado_at, id`,
     );
-    return filas;
+    return filas.map(conEncuadre);
   }
 
-  return { contarPorDocumento, crear, listar, cambiarEstado, fotoPorId, aprobadasParaPantalla };
+  return { contarPorDocumento, crear, listar, cambiarEstado, guardarEncuadre, fotoPorId, aprobadasParaPantalla };
 }
 
 module.exports = { crearRepositorioRegistros };

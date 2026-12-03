@@ -1,4 +1,4 @@
-const { validarRegistro, MENSAJES } = require('../dominio/validaciones');
+const { validarRegistro, validarEncuadre, MENSAJES } = require('../dominio/validaciones');
 
 const VALIDO = {
   nombre_completo: '  Ana   Pérez ', documento: '1.090.123.456', telefono: '+57 300 123 4567',
@@ -40,4 +40,13 @@ test('una versión de política distinta pide recargar', () => {
 
 test('campos que no son texto se tratan como vacíos', () => {
   expect(validar({ nombre_completo: ['Ana', 'Pérez'] }).errores.nombre_completo).toBe(MENSAJES.nombre_completo);
+});
+
+test('encuadre: dentro de los límites se redondea a centésimas; null es automático', () => {
+  expect(validarEncuadre({ zoom: 0.3, x: 0, y: 100 })).toEqual({ ok: true, encuadre: { zoom: 0.3, x: 0, y: 100 } });
+  expect(validarEncuadre({ zoom: 4.999, x: 33.333, y: 50 }).encuadre).toEqual({ zoom: 5, x: 33.33, y: 50 });
+  expect(validarEncuadre(null)).toEqual({ ok: true, encuadre: null });
+  for (const malo of [undefined, [], {}, { zoom: 0.29, x: 1, y: 1 }, { zoom: 5.1, x: 1, y: 1 }, { zoom: 2, x: -1, y: 1 }, { zoom: 2, x: 1, y: NaN }]) {
+    expect(validarEncuadre(malo).ok).toBe(false);
+  }
 });

@@ -51,6 +51,8 @@ const conToken = async (t) => {
   return {
     get: (ruta) => c.get(`${API}${ruta}`).set('Authorization', `Bearer ${t}`),
     estado: (id, estado) => c.patch(`${API}/panel/registros/${id}`).set('Authorization', `Bearer ${t}`).send({ estado }),
+    encuadre: (id, encuadre) => c.put(`${API}/panel/registros/${id}/encuadre`).set('Authorization', `Bearer ${t}`)
+      .send({ encuadre }),
   };
 };
 const pantalla = async () => (await (await cliente()).get(`${API}/pantalla/fotos`)).body.data;
@@ -64,7 +66,7 @@ test('un registro queda pendiente y no sale en pantalla hasta aprobarlo', async 
   const [registro] = panel.body.data.registros;
   expect(registro).toMatchObject({
     nombre_completo: 'Ana Pérez', documento: '1090123456', telefono: '3001234567', nombre_ser_querido: 'José Pérez',
-    foto_ancho: 900, foto_alto: 1200, estado: 'pendiente', utm_source: 'facebook',
+    foto_ancho: 900, foto_alto: 1200, estado: 'pendiente', utm_source: 'facebook', encuadre: null,
   });
   expect(fs.readdirSync(dir)).toHaveLength(1);
 
@@ -76,7 +78,7 @@ test('un registro queda pendiente y no sale en pantalla hasta aprobarlo', async 
 
   // Aprobada: aparece solo con el nombre del ser querido y la foto se sirve.
   expect((await (await conToken(t)).estado(registro.id, 'aprobada')).status).toBe(200);
-  expect(await pantalla()).toEqual([{ id: registro.id, nombre: 'José Pérez', ancho: 900, alto: 1200 }]);
+  expect(await pantalla()).toEqual([{ id: registro.id, nombre: 'José Pérez', ancho: 900, alto: 1200, encuadre: null }]);
   const foto = await (await cliente()).get(`${API}/pantalla/fotos/${registro.id}`);
   expect(foto.status).toBe(200);
   expect(foto.headers['content-type']).toBe('image/jpeg');
@@ -85,6 +87,22 @@ test('un registro queda pendiente y no sale en pantalla hasta aprobarlo', async 
   await (await conToken(t)).estado(registro.id, 'rechazada');
   expect(await pantalla()).toEqual([]);
   expect((await (await cliente()).get(`${API}/pantalla/fotos/${registro.id}`)).status).toBe(404);
+});
+
+test('el encuadre ajustado en el panel llega a la pantalla y se puede volver al automático', async () => {
+  await registrar();
+  const t = await token();
+  const [{ id }] = (await (await conToken(t)).get('/panel/registros')).body.data.registros;
+  expect((await (await conToken(t)).encuadre(id, { zoom: 2.5, x: 48.25, y: 80 })).status).toBe(200);
+  await (await conToken(t)).estado(id, 'aprobada');
+
+  const [enPanel] = (await (await conToken(t)).get('/panel/registros')).body.data.registros;
+  expect(enPanel.encuadre).toEqual({ zoom: 2.5, x: 48.25, y: 80 });
+  expect((await pantalla())[0].encuadre).toEqual({ zoom: 2.5, x: 48.25, y: 80 });
+
+  await (await conToken(t)).encuadre(id, null);
+  expect((await pantalla())[0].encuadre).toBeNull();
+  expect((await (await conToken(t)).encuadre(999999, null)).status).toBe(404);
 });
 
 test('la pantalla las entrega en el orden en que se aprobaron', async () => {

@@ -53,4 +53,21 @@ function validarRegistro(cuerpo, { versionPolitica, hayFoto }) {
   };
 }
 
-module.exports = { validarRegistro, MENSAJES, ESTADOS };
+// Encuadre manual que se ajusta en el panel: zoom sobre el recorte que llena el hueco (menos de 1 deja ver la
+// foto completa sobre su difuminado) y el punto de la
+// foto (en %) que queda en el centro. null vuelve al encuadre automático.
+const LIMITES_ENCUADRE = { zoom: [0.3, 5], x: [0, 100], y: [0, 100] };
+
+function validarEncuadre(valor) {
+  if (valor === null) return { ok: true, encuadre: null };
+  if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return { ok: false };
+  const encuadre = {};
+  for (const [clave, [min, max]] of Object.entries(LIMITES_ENCUADRE)) {
+    const n = valor[clave];
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max) return { ok: false };
+    encuadre[clave] = Math.round(n * 100) / 100;
+  }
+  return { ok: true, encuadre };
+}
+
+module.exports = { validarRegistro, validarEncuadre, MENSAJES, ESTADOS };
