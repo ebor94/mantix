@@ -19,7 +19,7 @@ jest.mock('../src/sv/services/homenajesSala.repo', () => ({
   estaEnCurso: jest.fn((h) => !!h && h.estado !== 'FINALIZADO')
 }));
 jest.mock('../src/sv/services/personas.service', () => ({ buscarPorTelefono: jest.fn(), crear: jest.fn() }));
-jest.mock('../src/sv/services/gestiones.service', () => ({ crear: jest.fn() }));
+jest.mock('../src/sv/services/gestiones.service', () => ({ crear: jest.fn(), historial: jest.fn() }));
 jest.mock('../src/sv/services/datosServicio', () => ({ armar: jest.fn() }));
 jest.mock('../src/sv/services/cambiosDatos.service', () => ({ registrarCambios: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -650,5 +650,65 @@ describe('registrarVisita', () => {
     await salas.registrarVisita(57, ASESOR, BODY);
     const linea = logger.info.mock.calls.map((c) => c[0]).find((l) => l.includes('SALA_VISITA'));
     expect(linea).toBe('[SALA_VISITA] homenaje_sala_id=57 prosp_id=901 usr_id=7');
+  });
+});
+
+describe('historialCliente', () => {
+  const gestionesSvc = require('../src/sv/services/gestiones.service');
+  const logger = require('../src/utils/logger');
+  const PAGINA = { items: [{ gest_id: 1 }], total: 1, page: 2, limit: 5, hasMore: false };
+
+  function salaConCliente() {
+    repo.obtener.mockResolvedValue(H(57));
+    M.SvSalaContratante.findOne.mockResolvedValue({ sc_homenaje_sala_id: 57, sc_prosp_id: 901 });
+    gestionesSvc.historial.mockResolvedValue(PAGINA);
+  }
+
+  test('403 para un usuario sin acceso a Prenecesidad', async () => {
+    await esperarError(salas.historialCliente(57, AJENO, { page: 1, limit: 20 }), 'FORBIDDEN', 403);
+    expect(repo.obtener).not.toHaveBeenCalled();
+    expect(gestionesSvc.historial).not.toHaveBeenCalled();
+  });
+
+  test('404 si el homenaje no existe', async () => {
+    repo.obtener.mockResolvedValue(null);
+    await esperarError(salas.historialCliente(57, ASESOR, { page: 1, limit: 20 }), 'HOMENAJE_NO_ENCONTRADO', 404);
+    expect(gestionesSvc.historial).not.toHaveBeenCalled();
+  });
+
+  test('409 HOMENAJE_CERRADO si el homenaje ya terminó', async () => {
+    repo.obtener.mockResolvedValue(H(57, { estado: 'FINALIZADO' }));
+    await esperarError(salas.historialCliente(57, ASESOR, { page: 1, limit: 20 }), 'HOMENAJE_CERRADO', 409);
+    expect(gestionesSvc.historial).not.toHaveBeenCalled();
+  });
+
+  test('409 SIN_ATENDER si la sala no tiene cliente vinculado', async () => {
+    repo.obtener.mockResolvedValue(H(57));
+    M.SvSalaContratante.findOne.mockResolvedValue(null);
+    const e = await salas.historialCliente(57, ASESOR, { page: 1, limit: 20 }).then(() => null, (err) => err);
+    expect(e).toBeInstanceOf(SalaError);
+    expect(e.code).toBe('SIN_ATENDER');
+    expect(e.status).toBe(409);
+    expect(e.message).toBe('Esta sala todavía no tiene un cliente vinculado');
+    expect(M.SvSalaContratante.findOne).toHaveBeenCalledWith({ where: { sc_homenaje_sala_id: 57 } });
+    expect(gestionesSvc.historial).not.toHaveBeenCalled();
+  });
+
+  test('devuelve el historial del cliente vinculado con la página y el límite pedidos', async () => {
+    salaConCliente();
+    expect(await salas.historialCliente(57, ASESOR, { page: 2, limit: 5 })).toBe(PAGINA);
+    expect(gestionesSvc.historial).toHaveBeenCalledWith(901, { page: 2, limit: 5 });
+  });
+
+  test('un supervisor del área también lo ve: no hace falta poder atender', async () => {
+    salaConCliente();
+    expect(await salas.historialCliente(57, SUPERVISOR, { page: 1, limit: 20 })).toBe(PAGINA);
+    expect(gestionesSvc.historial).toHaveBeenCalledWith(901, { page: 1, limit: 20 });
+  });
+
+  test('deja el rastro [SALA_GESTIONES] solo con ids', async () => {
+    salaConCliente();
+    await salas.historialCliente(57, ASESOR, { page: 1, limit: 20 });
+    expect(logger.info).toHaveBeenCalledWith('[SALA_GESTIONES] homenaje_sala_id=57 prosp_id=901 usr_id=7');
   });
 });

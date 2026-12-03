@@ -18,4 +18,10 @@ const visita = Joi.object({
   venta:                ventas.venta   // solo al cerrar el contrato; ver ventas.service
 });
 
-module.exports = { atender, visita };
+// Página del historial del cliente de una sala (GET /homenajes/:id/gestiones).
+const gestiones = Joi.object({
+  page:  Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(50).default(20)
+});
+
+module.exports = { atender, visita, gestiones };

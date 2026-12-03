@@ -57,4 +57,12 @@ async function registrarVisita(req, res, next) {
   } catch (e) { return responderError(e, res, next); }
 }
 
-module.exports = { listar, obtener, servicios, atender, registrarVisita };
+async function gestiones(req, res, next) {
+  const id = idDe(req);
+  if (!id) return noEncontrado(res);
+  try {
+    return ok(res, await salas.historialCliente(id, req.user, { page: req.query.page, limit: req.query.limit }));
+  } catch (e) { return responderError(e, res, next); }
+}
+
+module.exports = { listar, obtener, servicios, atender, registrarVisita, gestiones };

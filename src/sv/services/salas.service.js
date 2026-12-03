@@ -336,4 +336,20 @@ async function registrarVisita(homenajeId, user, body = {}) {
   return g;
 }
 
-module.exports = { listar, obtener, servicios, atender, registrarVisita, SalaError };
+// Historial completo del cliente vinculado a una sala en curso (spec 2026-12-03):
+// todas sus gestiones, de cualquier asesor y canal. El permiso es el de la lista de
+// Salas, no el de la ficha; el permiso general de /gestiones no cambia.
+async function historialCliente(homenajeId, user, { page = 1, limit = 20 } = {}) {
+  const cat = await catalogos();
+  exigirAcceso(user, cat);
+  await homenajeEnCurso(homenajeId);
+
+  const vinculo = await SvSalaContratante.findOne({ where: { sc_homenaje_sala_id: homenajeId } });
+  if (!vinculo) throw new SalaError('SIN_ATENDER', 409, 'Esta sala todavía no tiene un cliente vinculado');
+
+  const r = await gestiones.historial(vinculo.sc_prosp_id, { page, limit });
+  logger.info(`[SALA_GESTIONES] homenaje_sala_id=${homenajeId} prosp_id=${vinculo.sc_prosp_id} usr_id=${user.usr_id}`);
+  return r;
+}
+
+module.exports = { listar, obtener, servicios, atender, registrarVisita, historialCliente, SalaError };

@@ -3,7 +3,8 @@ const request = require('supertest');
 
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../src/sv/services/salas.service', () => ({
-  listar: jest.fn(), obtener: jest.fn(), servicios: jest.fn(), atender: jest.fn(), registrarVisita: jest.fn()
+  listar: jest.fn(), obtener: jest.fn(), servicios: jest.fn(), atender: jest.fn(), registrarVisita: jest.fn(),
+  historialCliente: jest.fn()
 }));
 
 const salas = require('../src/sv/services/salas.service');
@@ -109,6 +110,43 @@ describe('rutas /sv/salas', () => {
     const res = await request(a).post('/api/sv/salas/homenajes/57/visitas').send({ gest_resultado_id: 3 });
     expect(res.status).toBe(409);
     expect(res.body).toEqual({ success: false, error: 'CONFLICT', message: 'Esta venta ya quedó registrada. Recarga la ficha para verla' });
+  });
+
+  test('GET /homenajes/:id/gestiones pasa id, usuario, página y límite como números', async () => {
+    const pagina = { items: [{ gest_id: 1 }], total: 1, page: 2, limit: 5, hasMore: false };
+    salas.historialCliente.mockResolvedValue(pagina);
+    const r = await request(app()).get('/api/sv/salas/homenajes/57/gestiones?page=2&limit=5');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ success: true, data: pagina });
+    expect(salas.historialCliente).toHaveBeenCalledWith(57, ASESOR, { page: 2, limit: 5 });
+  });
+
+  test('GET /homenajes/:id/gestiones sin page ni limit toma 1 y 20', async () => {
+    salas.historialCliente.mockResolvedValue({ items: [], total: 0, page: 1, limit: 20, hasMore: false });
+    const r = await request(app()).get('/api/sv/salas/homenajes/57/gestiones');
+    expect(r.status).toBe(200);
+    expect(salas.historialCliente).toHaveBeenCalledWith(57, ASESOR, { page: 1, limit: 20 });
+  });
+
+  test.each(['limit=51', 'page=0', 'limit=abc'])('GET /homenajes/:id/gestiones con %s responde 422', async (q) => {
+    const r = await request(app()).get(`/api/sv/salas/homenajes/57/gestiones?${q}`);
+    expect(r.status).toBe(422);
+    expect(r.body.error).toBe('VALIDATION_ERROR');
+    expect(salas.historialCliente).not.toHaveBeenCalled();
+  });
+
+  test('GET /homenajes/:id/gestiones con id no numérico responde 404 sin llamar al servicio', async () => {
+    const r = await request(app()).get('/api/sv/salas/homenajes/abc/gestiones');
+    expect(r.status).toBe(404);
+    expect(r.body.error).toBe('HOMENAJE_NO_ENCONTRADO');
+    expect(salas.historialCliente).not.toHaveBeenCalled();
+  });
+
+  test('GET /homenajes/:id/gestiones responde un SalaError con su código', async () => {
+    salas.historialCliente.mockRejectedValue(new SalaError('SIN_ATENDER', 409, 'Esta sala todavía no tiene un cliente vinculado'));
+    const r = await request(app()).get('/api/sv/salas/homenajes/57/gestiones');
+    expect(r.status).toBe(409);
+    expect(r.body).toEqual({ success: false, error: 'SIN_ATENDER', message: 'Esta sala todavía no tiene un cliente vinculado' });
   });
 
   test('un error inesperado llega al manejador de errores (next) sin tumbar el proceso', async () => {

@@ -7,6 +7,7 @@ router.get ('/homenajes',             ctrl.listar);
 // Antes de /homenajes/:id: si no, Express la toma como el homenaje "servicios".
 router.get ('/homenajes/servicios',   ctrl.servicios);
 router.get ('/homenajes/:id',         ctrl.obtener);
+router.get ('/homenajes/:id/gestiones', validate(v.gestiones, 'query'), ctrl.gestiones);
 router.post('/homenajes/:id/atender', validate(v.atender), ctrl.atender);
 router.post('/homenajes/:id/visitas', validate(v.visita),  ctrl.registrarVisita);
 
