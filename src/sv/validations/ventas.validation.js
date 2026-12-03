@@ -3,6 +3,7 @@
  * El total no se recibe: lo calcula el servidor.
  */
 const Joi = require('joi');
+const { diaDelMes } = require('./comunes');
 
 const items = Joi.array().items(Joi.object({
   prod_id:         Joi.number().integer().positive().required(),
@@ -18,7 +19,9 @@ const motivo = Joi.string().trim().min(3).max(250).required();
 const cambios_vistos = Joi.number().integer().min(0).required();
 
 module.exports = {
-  venta:    Joi.object({ clave, items }),
+  // dia_pago: día del mes en que paga. Joi solo revisa el rango; registrarAlCerrar lo exige
+  // con un aviso que GenFlow sí muestra (spec 2026-12-03).
+  venta:    Joi.object({ clave, items, dia_pago: diaDelMes }),
   corregir: Joi.object({ items, motivo, cambios_vistos }),
   anular:   Joi.object({ motivo, cambios_vistos })
 };

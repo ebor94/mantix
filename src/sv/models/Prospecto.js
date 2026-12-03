@@ -24,7 +24,9 @@ module.exports = (sequelize, DataTypes) => {
     prosp_nota_inicial:        { type: DataTypes.TEXT },
     prosp_activo:              { type: DataTypes.TINYINT, defaultValue: 1 },
     prosp_sap_contrato_id:     { type: DataTypes.STRING(50) },
-    prosp_orden_servicio:      { type: DataTypes.STRING(20) }   // orden de servicio del ERP Karingsoft (migración 032)
+    prosp_orden_servicio:      { type: DataTypes.STRING(20) },  // orden de servicio del ERP Karingsoft (migración 032)
+    prosp_motivo_no_compra:    { type: DataTypes.STRING(30) },  // motivo del descarte actual; null si no está descartado (migración 033)
+    prosp_dia_pago:            { type: DataTypes.TINYINT.UNSIGNED } // día del mes en que paga, 1 a 31 (migración 033)
   }, {
     tableName: 'sv_crm_prospectos',
     freezeTableName: true,

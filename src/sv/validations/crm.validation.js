@@ -3,7 +3,7 @@
  * Joi schemas para personas, prospectos, gestiones y listas.
  */
 const Joi = require('joi');
-const { diaISO } = require('./comunes');
+const { diaISO, diaDelMes, motivoNoCompra } = require('./comunes');
 const { hoyBogotaISO } = require('../utils/fechas');
 
 // Fecha de nacimiento: día sin hora y no posterior a hoy en Colombia.
@@ -125,7 +125,8 @@ const prospectos = {
     prosp_nota_inicial:       Joi.string().allow('', null),
     prosp_punto_id:           Joi.number().integer().allow(null),
     prosp_fuente_id:          Joi.number().integer().allow(null),
-    prosp_orden_servicio:     ordenServicio
+    prosp_orden_servicio:     ordenServicio,
+    prosp_dia_pago:           diaDelMes.allow(null)   // día de pago de cada mes (spec 2026-12-03)
   }).min(1),
   // prod_id es opcional: los que llegan sin él se ignoran, no se rechazan.
   productos: Joi.object({
@@ -150,6 +151,7 @@ const gestiones = {
     gest_estado_nuevo_id: Joi.number().integer().allow(null),
     gest_canal:           Joi.string().valid('llamada', 'whatsapp', 'presencial', 'correo').default('llamada'),
     gest_comentario:      Joi.string().allow('', null),
+    gest_motivo_no_compra: motivoNoCompra,   // al descartar en Prenecesidad; ver motivoNoCompra.service
     gest_duracion_seg:    Joi.number().integer().min(0).allow(null),
     gest_prox_fecha:      diaISO.allow(null),
     gest_prox_hora:       Joi.string().pattern(/^\d{2}:\d{2}(:\d{2})?$/).allow(null, ''),
