@@ -11,6 +11,7 @@ const { rangoDia } = require('../utils/fechas');
 const { AREAS } = require('../config/constants');
 const recuperacionAuto = require('./recuperacionAuto.service');
 const ventas = require('./ventas.service');
+const motivoNoCompra = require('./motivoNoCompra.service');
 const logger = require('../../utils/logger');
 
 async function crear(payload, asesorId) {
@@ -18,6 +19,20 @@ async function crear(payload, asesorId) {
   let gest;
   let recuperacionGenerada = null;
   try {
+    // El estado nuevo se lee antes de crear la gestión: decide si lleva motivo de no compra.
+    const estadoNuevoAdvance = payload.gest_estado_nuevo_id
+      ? await SvEstado.findByPk(payload.gest_estado_nuevo_id, { transaction: t })
+      : null;
+    // Motivo de no compra (spec 2026-12-03): solo al descartar en Prenecesidad. Si la regla
+    // no se cumple, lanza VALIDATION_ERROR y la transacción se revierte.
+    const motivo = await motivoNoCompra.motivoDeLaGestion({
+      motivo: payload.gest_motivo_no_compra || null,
+      comentario: payload.gest_comentario,
+      estadoNuevo: estadoNuevoAdvance,
+      prospId: payload.gest_prosp_id,
+      transaction: t
+    });
+
     gest = await SvGestion.create({
       gest_prosp_id:        payload.gest_prosp_id,
       gest_asesor_id:       asesorId, // siempre quien registra; el payload no decide el autor
@@ -31,6 +46,7 @@ async function crear(payload, asesorId) {
       gest_ubicacion_lat:   payload.gest_ubicacion_lat || null,
       gest_ubicacion_lng:   payload.gest_ubicacion_lng || null,
       gest_homenaje_sala_id: payload.gest_homenaje_sala_id || null,
+      gest_motivo_no_compra: motivo,
       gest_fecha_hora:      payload.gest_fecha_hora || new Date()
     }, { transaction: t });
 
@@ -45,7 +61,11 @@ async function crear(payload, asesorId) {
 
     // Actualizar prospecto si hay nuevo estado o nueva fecha
     const prospUpdate = {};
-    if (payload.gest_estado_nuevo_id) prospUpdate.prosp_estado_id = payload.gest_estado_nuevo_id;
+    if (payload.gest_estado_nuevo_id) {
+      prospUpdate.prosp_estado_id = payload.gest_estado_nuevo_id;
+      // Motivo actual del cliente: el de este descarte, o ninguno si pasa a otro estado.
+      prospUpdate.prosp_motivo_no_compra = motivo;
+    }
     if (payload.gest_prox_fecha) {
       // La cita se reemplaza completa: sin hora nueva, no se conserva la vieja
       prospUpdate.prosp_prox_gestion_fecha = payload.gest_prox_fecha;
@@ -58,17 +78,13 @@ async function crear(payload, asesorId) {
     // para que no aparezca colgada en el calendario / urgentes futuros.
     //   - Si había una fecha agendada en el FUTURO → reemplazar por la fecha de firma (hoy)
     //   - La hora se elimina (ya no aplica como pendiente)
-    let estadoNuevoAdvance = null;
-    if (payload.gest_estado_nuevo_id) {
-      estadoNuevoAdvance = await SvEstado.findByPk(payload.gest_estado_nuevo_id, { transaction: t });
-      if (estadoNuevoAdvance?.estado_es_final) {
-        const prospActual = await SvProspecto.findByPk(payload.gest_prosp_id, { transaction: t });
-        const fechaFirma = require('../utils/fechas').diaBogotaISO(payload.gest_fecha_hora || new Date());
-        const proxActual = require('../utils/fechas').aISO(prospActual?.prosp_prox_gestion_fecha);
-        if (proxActual && proxActual > fechaFirma) {
-          prospUpdate.prosp_prox_gestion_fecha = fechaFirma;
-          prospUpdate.prosp_prox_gestion_hora  = null;
-        }
+    if (estadoNuevoAdvance?.estado_es_final) {
+      const prospActual = await SvProspecto.findByPk(payload.gest_prosp_id, { transaction: t });
+      const fechaFirma = require('../utils/fechas').diaBogotaISO(payload.gest_fecha_hora || new Date());
+      const proxActual = require('../utils/fechas').aISO(prospActual?.prosp_prox_gestion_fecha);
+      if (proxActual && proxActual > fechaFirma) {
+        prospUpdate.prosp_prox_gestion_fecha = fechaFirma;
+        prospUpdate.prosp_prox_gestion_hora  = null;
       }
     }
 

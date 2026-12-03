@@ -328,6 +328,7 @@ async function registrarVisita(homenajeId, user, body = {}) {
     gest_comentario: body.gest_comentario || null,
     gest_prox_fecha: body.gest_prox_fecha || null,
     gest_prox_hora: body.gest_prox_hora || null,
+    gest_motivo_no_compra: body.gest_motivo_no_compra,
     venta: body.venta
   }, user.usr_id);
 

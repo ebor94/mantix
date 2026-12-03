@@ -583,6 +583,15 @@ describe('registrarVisita', () => {
     }, 7);
   });
 
+  test('pasa el motivo de no compra a la gestión', async () => {
+    const gestiones = require('../src/sv/services/gestiones.service');
+    M.SvEstado.findOne.mockResolvedValue({ estado_id: 6, estado_es_ganado: 0 });
+    await salas.registrarVisita(57, ASESOR, { ...BODY, gest_estado_nuevo_id: 6, gest_motivo_no_compra: 'PROBLEMAS_FAMILIARES' });
+    expect(gestiones.crear.mock.calls[0][0]).toEqual(expect.objectContaining({
+      gest_estado_nuevo_id: 6, gest_motivo_no_compra: 'PROBLEMAS_FAMILIARES'
+    }));
+  });
+
   describe('cerrar el contrato', () => {
     const gestiones = require('../src/sv/services/gestiones.service');
     const VENTA = { clave: 'abcdefgh-1', items: [{ prod_id: 10, cantidad: 1, precio_unitario: 5 }] };
