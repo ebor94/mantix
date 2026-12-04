@@ -7,7 +7,9 @@ const { ESTADOS, validarEncuadre } = require('../dominio/validaciones');
 const envolver = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const noEncontrado = (que) => new VelitasError(404, 'NO_ENCONTRADO', `No encontramos ese ${que}`);
 
-function crearRouterPanel({ obtenerConfig, repo, fotos, limites }) {
+function crearRouterPanel({
+  obtenerConfig, repo, fotos, limites, correo,
+}) {
   const router = express.Router();
   const autenticar = crearAutenticacion(obtenerConfig);
 
@@ -33,8 +35,11 @@ function crearRouterPanel({ obtenerConfig, repo, fotos, limites }) {
     if (!ESTADOS.includes(estado)) {
       throw new VelitasError(422, 'VALIDACION', 'Estado inválido', { estado: `Usa uno de: ${ESTADOS.join(', ')}` });
     }
-    if (!(await repo.cambiarEstado(Number(req.params.id), estado))) throw noEncontrado('registro');
-    res.json({ success: true, data: { id: Number(req.params.id), estado } });
+    const id = Number(req.params.id);
+    if (!(await repo.cambiarEstado(id, estado))) throw noEncontrado('registro');
+    res.json({ success: true, data: { id, estado } });
+    // Aprobada: sale el correo con la foto ya encuadrada (después de responder; nunca bloquea el panel).
+    if (estado === 'aprobada' && correo) Promise.resolve(correo.enviarRecordatorio(id)).catch(() => {});
   }));
 
   // Encuadre manual de la foto en el marco: { encuadre: { zoom, x, y } } o { encuadre: null } (automático).

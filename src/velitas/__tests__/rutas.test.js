@@ -36,8 +36,8 @@ describe('público', () => {
     const llamada = deps.servicio.registrar.mock.calls[0][0];
     expect(llamada.cuerpo).toMatchObject({ nombre_completo: 'Ana Pérez', documento: '1090' });
     expect(llamada.archivo.toString()).toBe('jpg');
-    // El correo sale después de responder, con lo que devolvió el registro.
-    expect(deps.servicio.notificarRegistro).toHaveBeenCalledWith({ id: 1 });
+    // El correo no sale al registrar: espera a que el personal apruebe (y encuadre) la foto.
+    expect(deps.correo.enviarRecordatorio).not.toHaveBeenCalled();
   });
 
   test('origen ajeno: 403', async () => {
@@ -128,6 +128,16 @@ describe('panel', () => {
     const r = await (await cliente(app)).patch(`${API}/panel/registros/4`).set('Authorization', `Bearer ${t}`).send({ estado: 'aprobada' });
     expect(r.body).toEqual({ success: true, data: { id: 4, estado: 'aprobada' } });
     expect(deps.repo.cambiarEstado).toHaveBeenCalledWith(4, 'aprobada');
+    expect(deps.correo.enviarRecordatorio).toHaveBeenCalledWith(4);
+  });
+
+  test('rechazar o devolver a pendiente no envía correo', async () => {
+    const { app, deps } = crearAppPrueba();
+    const t = await token(app);
+    for (const estado of ['rechazada', 'pendiente']) {
+      await (await cliente(app)).patch(`${API}/panel/registros/4`).set('Authorization', `Bearer ${t}`).send({ estado });
+    }
+    expect(deps.correo.enviarRecordatorio).not.toHaveBeenCalled();
   });
 
   test('estado inválido: 422; registro inexistente: 404', async () => {

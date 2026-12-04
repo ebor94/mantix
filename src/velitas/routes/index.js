@@ -11,6 +11,7 @@ const { crearRepositorioRegistros } = require('../repositorios/registros');
 const { crearServicioFotos } = require('../services/fotos.service');
 const { crearServicioRegistro } = require('../services/registrar.service');
 const { crearNotificador } = require('../services/notificador');
+const { crearServicioCorreo } = require('../services/correo.service');
 const { componerRecuerdo } = require('../services/recuerdo.service');
 const { crearRouterPublico } = require('./publico.routes');
 const { crearRouterPantalla } = require('./pantalla.routes');
@@ -26,7 +27,8 @@ function crearRouterVelitas({
   fotos = crearServicioFotos({ dir: () => obtenerConfig().fotosPath }),
   notificar = (correo, datos) => crearNotificador(correo).notificar(datos),
   componer = componerRecuerdo,
-  servicio = crearServicioRegistro({ repo, fotos, obtenerConfig, notificar, componer }),
+  servicio = crearServicioRegistro({ repo, fotos, obtenerConfig }),
+  correo = crearServicioCorreo({ repo, fotos, obtenerConfig, notificar, componer }),
 }) {
   const router = express.Router();
   const limites = crearLimites(obtenerConfig);
@@ -34,7 +36,7 @@ function crearRouterVelitas({
   router.use(crearRouterPublico({ obtenerConfig, servicio, limites }));
   router.use('/pantalla', crearRouterPantalla({ repo, fotos, limites }));
   router.use('/recuerdos', crearRouterRecuerdos({ repo, fotos, limites, componer }));
-  router.use('/panel', crearRouterPanel({ obtenerConfig, repo, fotos, limites }));
+  router.use('/panel', crearRouterPanel({ obtenerConfig, repo, fotos, limites, correo }));
 
   router.use((req, res) => res.status(404).json({ success: false, motivo: 'NO_ENCONTRADO', message: 'Ruta no encontrada' }));
   router.use(velitasErrorHandler);

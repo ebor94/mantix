@@ -155,3 +155,47 @@ test('el enlace del correo dibuja la foto en el marco, aunque siga pendiente', a
   expect(await sharp(r.body).metadata()).toMatchObject({ format: 'jpeg', width: 1200, height: 675 });
   expect((await (await cliente()).get(`${API}/recuerdos/${'0'.repeat(32)}.jpg`)).status).toBe(404);
 });
+
+test('el correo sale al aprobar, una sola vez, con el encuadre ajustado; si falla se reintenta', async () => {
+  const notificar = jest.fn(async () => ({ enviado: true, error: null }));
+  const componer = jest.fn(async () => Buffer.from('img'));
+  const config = { ...CONFIG, fotosPath: dir, correo: { canal: 'n8n', url: 'http://n8n', secreto: 's' }, urlApi: 'https://api.test' };
+  app = express();
+  app.use(express.json());
+  app.use(API, crearRouterVelitas({ bd, obtenerConfig: () => config, notificar, componer }));
+  const esperar = () => new Promise((r) => { setTimeout(r, 150); });
+  const correoDe = async (id) => (await bd.obtener().query('SELECT correo_enviado_at, correo_error FROM velitas_registros WHERE id = ?', [id]))[0][0];
+
+  await registrar();
+  await esperar();
+  expect(notificar).not.toHaveBeenCalled(); // registrar no envía
+
+  const t = await token();
+  const [{ id }] = (await (await conToken(t)).get('/panel/registros')).body.data.registros;
+  await (await conToken(t)).encuadre(id, { zoom: 2, x: 50, y: 85 });
+  await (await conToken(t)).estado(id, 'aprobada');
+  await esperar();
+  expect(notificar).toHaveBeenCalledTimes(1);
+  expect(notificar.mock.calls[0][1]).toMatchObject({ correo: 'ana@correo.co', serQuerido: 'José Pérez' });
+  expect(componer.mock.calls[0][0].encuadre).toEqual({ zoom: 2, x: 50, y: 85 });
+  expect((await correoDe(id)).correo_enviado_at).not.toBeNull();
+
+  // Desaprobar y volver a aprobar no repite el correo.
+  await (await conToken(t)).estado(id, 'pendiente');
+  await (await conToken(t)).estado(id, 'aprobada');
+  await esperar();
+  expect(notificar).toHaveBeenCalledTimes(1);
+
+  // Un envío fallido queda anotado y se reintenta en la siguiente aprobación.
+  await registrar({ documento: '333333', serQuerido: 'Otra' });
+  const otro = (await (await conToken(t)).get('/panel/registros')).body.data.registros.find((r) => r.nombre_ser_querido === 'Otra').id;
+  notificar.mockResolvedValueOnce({ enviado: false, error: 'Gmail falló' });
+  await (await conToken(t)).estado(otro, 'aprobada');
+  await esperar();
+  expect(await correoDe(otro)).toEqual({ correo_enviado_at: null, correo_error: 'Gmail falló' });
+  await (await conToken(t)).estado(otro, 'pendiente');
+  await (await conToken(t)).estado(otro, 'aprobada');
+  await esperar();
+  expect((await correoDe(otro)).correo_enviado_at).not.toBeNull();
+  expect(notificar).toHaveBeenCalledTimes(3);
+});

@@ -29,9 +29,9 @@ function crearAppPrueba(deps = {}, { config = CONFIG } = {}) {
     },
     fotos: { ruta: jest.fn(() => null) },
     servicio: {
-      registrar: jest.fn(async () => ({ id: 1, aviso: { id: 1 } })),
-      notificarRegistro: jest.fn(async () => ({ enviado: true, error: null })),
+      registrar: jest.fn(async () => ({ id: 1 })),
     },
+    correo: { enviarRecordatorio: jest.fn(async () => ({ enviado: true, error: null })) },
     componer: jest.fn(async () => Buffer.from('recuerdo')),
     ...deps,
   };

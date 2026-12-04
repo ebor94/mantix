@@ -91,6 +91,31 @@ function crearRepositorioRegistros(bd) {
     return filas[0] ? conEncuadre(filas[0]) : null;
   }
 
+  /**
+   * Reserva el envío del correo: solo si está aprobada, tiene correo y aún no se le envió. Devuelve false si
+   * no corresponde (o si otra aprobación simultánea ya lo reservó).
+   */
+  async function reservarCorreo(id) {
+    const [res] = await bd.obtener().query(
+      `UPDATE velitas_registros SET correo_enviado_at = NOW(), correo_error = NULL
+       WHERE id = ? AND estado = 'aprobada' AND correo IS NOT NULL AND recuerdo_token IS NOT NULL
+         AND correo_enviado_at IS NULL`,
+      [id],
+    );
+    return res.affectedRows > 0;
+  }
+
+  /** Lo necesario para armar el correo de un registro. */
+  async function paraCorreo(id) {
+    const [filas] = await bd.obtener().query(
+      `SELECT nombre_completo AS nombre, correo, nombre_ser_querido AS serQuerido, recuerdo_token AS token,
+              foto_ruta, foto_ancho AS ancho, foto_alto AS alto, encuadre_zoom, encuadre_x, encuadre_y
+       FROM velitas_registros WHERE id = ?`,
+      [id],
+    );
+    return filas[0] ? conEncuadre(filas[0]) : null;
+  }
+
   /** Resultado del envío del correo: fecha si salió, o el error (se guarda para reintentar a mano). */
   async function marcarCorreo(id, { enviado, error }) {
     await bd.obtener().query(
@@ -101,7 +126,7 @@ function crearRepositorioRegistros(bd) {
 
   return {
     contarPorDocumento, crear, listar, cambiarEstado, guardarEncuadre, fotoPorId, aprobadasParaPantalla,
-    recuerdoPorToken, marcarCorreo,
+    recuerdoPorToken, reservarCorreo, paraCorreo, marcarCorreo,
   };
 }
 
