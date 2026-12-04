@@ -3,6 +3,7 @@ const MENSAJES = {
   nombre_completo: 'Escribe tus nombres y apellidos.',
   documento: 'Escribe tu número de documento: entre 5 y 15 caracteres, sin puntos ni espacios.',
   telefono: 'Escribe un número de 10 dígitos (celular que empiece por 3 o fijo que empiece por 60).',
+  correo: 'Escribe un correo electrónico válido: allí te enviaremos el recordatorio con la foto.',
   nombre_ser_querido: 'Escribe el nombre de tu ser querido.',
   foto: 'Elige una fotografía de tu ser querido.',
   politica: 'Para registrarte necesitamos tu autorización de tratamiento de datos.',
@@ -11,6 +12,9 @@ const MENSAJES = {
 
 const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'fbclid'];
 const ESTADOS = ['pendiente', 'aprobada', 'rechazada'];
+
+// Sin espacios, una @, dominio con punto y terminación de al menos 2 letras.
+const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/;
 
 const texto = (v) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '');
 const normalizarDocumento = (v) => (typeof v === 'string' ? v.replace(/[\s.-]/g, '').toUpperCase() : '');
@@ -32,6 +36,9 @@ function validarRegistro(cuerpo, { versionPolitica, hayFoto }) {
   const telefono = normalizarTelefono(c.telefono);
   if (!/^(3\d{9}|60\d{8})$/.test(telefono)) errores.telefono = MENSAJES.telefono;
 
+  const correo = texto(c.correo).toLowerCase();
+  if (correo.length > 150 || !CORREO.test(correo)) errores.correo = MENSAJES.correo;
+
   const serQuerido = texto(c.nombre_ser_querido);
   if (serQuerido.length < 2 || serQuerido.length > 80) errores.nombre_ser_querido = MENSAJES.nombre_ser_querido;
 
@@ -47,7 +54,7 @@ function validarRegistro(cuerpo, { versionPolitica, hayFoto }) {
     ok: Object.keys(errores).length === 0,
     errores,
     datos: {
-      nombre_completo: nombre, documento, telefono, nombre_ser_querido: serQuerido,
+      nombre_completo: nombre, documento, telefono, correo, nombre_ser_querido: serQuerido,
       version_politica: versionPolitica, utm,
     },
   };

@@ -36,6 +36,8 @@ describe('público', () => {
     const llamada = deps.servicio.registrar.mock.calls[0][0];
     expect(llamada.cuerpo).toMatchObject({ nombre_completo: 'Ana Pérez', documento: '1090' });
     expect(llamada.archivo.toString()).toBe('jpg');
+    // El correo sale después de responder, con lo que devolvió el registro.
+    expect(deps.servicio.notificarRegistro).toHaveBeenCalledWith({ id: 1 });
   });
 
   test('origen ajeno: 403', async () => {
@@ -171,5 +173,34 @@ describe('panel', () => {
     const t = await token(app);
     await (await cliente(app)).get(`${API}/panel/fotos/5`).set('Authorization', `Bearer ${t}`);
     expect(deps.repo.fotoPorId).toHaveBeenCalledWith(5);
+  });
+});
+
+describe('recuerdos (imagen del correo)', () => {
+  const TOKEN = 'b'.repeat(32);
+
+  test('dibuja la foto del token con el encuadre vigente', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'velitas-rec-'));
+    const archivo = path.join(dir, 'f.jpg');
+    fs.writeFileSync(archivo, 'jpg');
+    const encuadre = { zoom: 2, x: 50, y: 70 };
+    const { app, deps } = crearAppPrueba({
+      fotos: { ruta: jest.fn(() => archivo) },
+    });
+    deps.repo.recuerdoPorToken.mockResolvedValue({ foto_ruta: 'f.jpg', ancho: 900, alto: 1200, nombre: 'José', encuadre });
+    const r = await (await cliente(app)).get(`${API}/recuerdos/${TOKEN}.jpg`);
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toBe('image/jpeg');
+    expect(r.body.toString()).toBe('recuerdo');
+    expect(deps.repo.recuerdoPorToken).toHaveBeenCalledWith(TOKEN);
+    expect(deps.componer).toHaveBeenCalledWith({ jpg: Buffer.from('jpg'), ancho: 900, alto: 1200, nombre: 'José', encuadre });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('token desconocido o mal formado: 404 sin consultar de más', async () => {
+    const { app, deps } = crearAppPrueba();
+    expect((await (await cliente(app)).get(`${API}/recuerdos/${TOKEN}.jpg`)).status).toBe(404);
+    expect((await (await cliente(app)).get(`${API}/recuerdos/123.jpg`)).status).toBe(404);
+    expect(deps.repo.recuerdoPorToken).toHaveBeenCalledTimes(1);
   });
 });

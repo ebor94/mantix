@@ -38,6 +38,7 @@ const cliente = async () => request(await servir(app));
 async function registrar({ documento = '1090123456', serQuerido = 'José Pérez', foto } = {}) {
   return (await cliente()).post(`${API}/registros`).set('Origin', ORIGEN)
     .field('nombre_completo', 'Ana Pérez').field('documento', documento).field('telefono', '3001234567')
+    .field('correo', 'Ana@Correo.co')
     .field('nombre_ser_querido', serQuerido).field('acepta_politica', 'true').field('version_politica', 'v-prueba')
     .field('utm_source', 'facebook')
     .attach('foto', foto || await img.jpg(900, 1200), { filename: 'f.jpg', contentType: 'image/jpeg' });
@@ -65,7 +66,7 @@ test('un registro queda pendiente y no sale en pantalla hasta aprobarlo', async 
   expect(panel.body.data.totales).toEqual({ pendiente: 1, aprobada: 0, rechazada: 0 });
   const [registro] = panel.body.data.registros;
   expect(registro).toMatchObject({
-    nombre_completo: 'Ana Pérez', documento: '1090123456', telefono: '3001234567', nombre_ser_querido: 'José Pérez',
+    nombre_completo: 'Ana Pérez', documento: '1090123456', telefono: '3001234567', correo: 'ana@correo.co', nombre_ser_querido: 'José Pérez',
     foto_ancho: 900, foto_alto: 1200, estado: 'pendiente', utm_source: 'facebook', encuadre: null,
   });
   expect(fs.readdirSync(dir)).toHaveLength(1);
@@ -141,4 +142,16 @@ test('las migraciones son idempotentes', async () => {
   } finally {
     await conn.end();
   }
+});
+
+test('el enlace del correo dibuja la foto en el marco, aunque siga pendiente', async () => {
+  await registrar();
+  const [[{ recuerdo_token: tokenRecuerdo }]] = await bd.obtener().query('SELECT recuerdo_token FROM velitas_registros');
+  expect(tokenRecuerdo).toMatch(/^[0-9a-f]{32}$/);
+  const r = await (await cliente()).get(`${API}/recuerdos/${tokenRecuerdo}.jpg`).buffer(true)
+    .parse((res, fin) => { const partes = []; res.on('data', (p) => partes.push(p)); res.on('end', () => fin(null, Buffer.concat(partes))); });
+  expect(r.status).toBe(200);
+  const sharp = require('sharp');
+  expect(await sharp(r.body).metadata()).toMatchObject({ format: 'jpeg', width: 1200, height: 675 });
+  expect((await (await cliente()).get(`${API}/recuerdos/${'0'.repeat(32)}.jpg`)).status).toBe(404);
 });

@@ -21,10 +21,13 @@ function crearRouterPublico({ obtenerConfig, servicio, limites }) {
       if (!req.body) req.body = {};
       // Honeypot: los bots llenan el campo oculto; se les responde éxito sin guardar nada.
       if (String(req.body.sitio_web || '').trim()) return res.status(201).json({ success: true });
-      await servicio.registrar({
+      const { aviso } = await servicio.registrar({
         cuerpo: req.body, archivo: req.file ? req.file.buffer : null, ip: req.ip, userAgent: req.get('User-Agent'),
       });
-      return res.status(201).json({ success: true });
+      res.status(201).json({ success: true });
+      // El correo sale después de responder: dibujar la imagen y enviarla no hace esperar a quien se registra.
+      if (aviso) Promise.resolve(servicio.notificarRegistro(aviso)).catch(() => {});
+      return undefined;
     } catch (err) {
       return next(err);
     }

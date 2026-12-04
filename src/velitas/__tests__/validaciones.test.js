@@ -1,7 +1,7 @@
 const { validarRegistro, validarEncuadre, MENSAJES } = require('../dominio/validaciones');
 
 const VALIDO = {
-  nombre_completo: '  Ana   Pérez ', documento: '1.090.123.456', telefono: '+57 300 123 4567',
+  nombre_completo: '  Ana   Pérez ', documento: '1.090.123.456', telefono: '+57 300 123 4567', correo: ' Ana.Perez@Correo.CO ',
   nombre_ser_querido: 'José Pérez', acepta_politica: 'true', version_politica: 'v1', utm_source: 'facebook',
 };
 const validar = (cambios = {}, hayFoto = true) => validarRegistro({ ...VALIDO, ...cambios }, { versionPolitica: 'v1', hayFoto });
@@ -10,8 +10,8 @@ test('acepta un registro completo y normaliza los campos', () => {
   const v = validar();
   expect(v.ok).toBe(true);
   expect(v.datos).toMatchObject({
-    nombre_completo: 'Ana Pérez', documento: '1090123456', telefono: '3001234567', nombre_ser_querido: 'José Pérez',
-    version_politica: 'v1',
+    nombre_completo: 'Ana Pérez', documento: '1090123456', telefono: '3001234567', correo: 'ana.perez@correo.co',
+    nombre_ser_querido: 'José Pérez', version_politica: 'v1',
   });
   expect(v.datos.utm).toEqual({ utm_source: 'facebook', utm_medium: null, utm_campaign: null, utm_content: null, fbclid: null });
 });
@@ -30,7 +30,7 @@ test('teléfono: celular o fijo de 10 dígitos', () => {
 test('reporta cada campo faltante, la foto y la autorización', () => {
   const v = validarRegistro({}, { versionPolitica: 'v1', hayFoto: false });
   expect(Object.keys(v.errores).sort()).toEqual(
-    ['acepta_politica', 'documento', 'foto', 'nombre_completo', 'nombre_ser_querido', 'telefono'],
+    ['acepta_politica', 'correo', 'documento', 'foto', 'nombre_completo', 'nombre_ser_querido', 'telefono'],
   );
 });
 
@@ -49,4 +49,11 @@ test('encuadre: dentro de los límites se redondea a centésimas; null es autom�
   for (const malo of [undefined, [], {}, { zoom: 0.29, x: 1, y: 1 }, { zoom: 5.1, x: 1, y: 1 }, { zoom: 2, x: -1, y: 1 }, { zoom: 2, x: 1, y: NaN }]) {
     expect(validarEncuadre(malo).ok).toBe(false);
   }
+});
+
+test('correo: obligatorio y con forma de correo', () => {
+  for (const malo of ['', 'ana', 'ana@correo', 'ana @correo.co', 'ana@correo.c', `${'a'.repeat(141)}@correo.co`]) {
+    expect(validar({ correo: malo }).errores.correo).toBe(MENSAJES.correo);
+  }
+  expect(validar({ correo: 'ana+velitas@sub.correo.com.co' }).ok).toBe(true);
 });

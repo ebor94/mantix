@@ -25,9 +25,14 @@ function crearAppPrueba(deps = {}, { config = CONFIG } = {}) {
       guardarEncuadre: jest.fn(async () => true),
       fotoPorId: jest.fn(async () => null),
       aprobadasParaPantalla: jest.fn(async () => []),
+      recuerdoPorToken: jest.fn(async () => null),
     },
     fotos: { ruta: jest.fn(() => null) },
-    servicio: { registrar: jest.fn(async () => ({ id: 1 })) },
+    servicio: {
+      registrar: jest.fn(async () => ({ id: 1, aviso: { id: 1 } })),
+      notificarRegistro: jest.fn(async () => ({ enviado: true, error: null })),
+    },
+    componer: jest.fn(async () => Buffer.from('recuerdo')),
     ...deps,
   };
   const app = express();

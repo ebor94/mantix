@@ -39,3 +39,17 @@ test('cierre manual y varios orígenes', () => {
   expect(e.config.abiertas).toBe(false);
   expect(e.config.origenes).toEqual(['https://a.co', 'https://b.co']);
 });
+
+test('correo: por defecto sin envío; con n8n exige webhook y secreto', () => {
+  expect(leerEntorno(BASE).config.correo).toEqual({ canal: 'ninguno' });
+  expect(leerEntorno(BASE).config.urlApi).toBe('https://mantix-api.losolivoscucuta.com:8444/api/velitas/v1');
+  expect(leerEntorno({ ...BASE, VELITAS_CORREO_CANAL: 'smtp' }).ok).toBe(false);
+  expect(leerEntorno({ ...BASE, VELITAS_CORREO_CANAL: 'n8n', VELITAS_N8N_WEBHOOK_URL: 'http://n8n/w' }).ok).toBe(false);
+  const e = leerEntorno({
+    ...BASE, VELITAS_CORREO_CANAL: 'n8n', VELITAS_N8N_WEBHOOK_URL: 'http://n8n/w', VELITAS_N8N_SECRETO: 'x',
+    VELITAS_URL_API: 'http://localhost:3021/api/velitas/v1/',
+  });
+  expect(e.config.correo).toEqual({ canal: 'n8n', url: 'http://n8n/w', secreto: 'x' });
+  expect(e.config.urlApi).toBe('http://localhost:3021/api/velitas/v1');
+  expect(leerEntorno({ ...BASE, VELITAS_URL_API: 'ftp://x' }).ok).toBe(false);
+});

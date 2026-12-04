@@ -1,5 +1,5 @@
 // Acceso a datos de los registros. Todo el SQL del módulo vive aquí.
-const COLUMNAS_PANEL = `id, nombre_completo, documento, telefono, nombre_ser_querido, foto_ancho, foto_alto,
+const COLUMNAS_PANEL = `id, nombre_completo, documento, telefono, correo, nombre_ser_querido, foto_ancho, foto_alto,
   encuadre_zoom, encuadre_x, encuadre_y, estado, revisado_at, utm_source, utm_campaign, created_at`;
 
 // mysql2 entrega DECIMAL como texto: las tres columnas se agrupan en { zoom, x, y } numérico, o null.
@@ -17,12 +17,12 @@ function crearRepositorioRegistros(bd) {
   async function crear(r) {
     const [res] = await bd.obtener().query(
       `INSERT INTO velitas_registros
-         (nombre_completo, documento, telefono, nombre_ser_querido, foto_ruta, foto_bytes, foto_ancho, foto_alto,
-          acepta_politica, version_politica, fecha_aceptacion, ip, user_agent,
+         (nombre_completo, documento, telefono, correo, nombre_ser_querido, foto_ruta, foto_bytes, foto_ancho, foto_alto,
+          recuerdo_token, acepta_politica, version_politica, fecha_aceptacion, ip, user_agent,
           utm_source, utm_medium, utm_campaign, utm_content, fbclid)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NOW(), ?, ?, ?, ?, ?, ?, ?)`,
-      [r.nombre_completo, r.documento, r.telefono, r.nombre_ser_querido, r.foto_ruta, r.foto_bytes, r.foto_ancho,
-        r.foto_alto, r.version_politica, r.ip || null, (r.user_agent || '').slice(0, 500) || null,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NOW(), ?, ?, ?, ?, ?, ?, ?)`,
+      [r.nombre_completo, r.documento, r.telefono, r.correo, r.nombre_ser_querido, r.foto_ruta, r.foto_bytes,
+        r.foto_ancho, r.foto_alto, r.recuerdo_token, r.version_politica, r.ip || null, (r.user_agent || '').slice(0, 500) || null,
         r.utm.utm_source, r.utm.utm_medium, r.utm.utm_campaign, r.utm.utm_content, r.utm.fbclid],
     );
     return res.insertId;
@@ -80,7 +80,29 @@ function crearRepositorioRegistros(bd) {
     return filas.map(conEncuadre);
   }
 
-  return { contarPorDocumento, crear, listar, cambiarEstado, guardarEncuadre, fotoPorId, aprobadasParaPantalla };
+  /** Lo necesario para dibujar la imagen del correo, por su enlace privado (con el encuadre vigente). */
+  async function recuerdoPorToken(token) {
+    const [filas] = await bd.obtener().query(
+      `SELECT foto_ruta, foto_ancho AS ancho, foto_alto AS alto, nombre_ser_querido AS nombre,
+              encuadre_zoom, encuadre_x, encuadre_y
+       FROM velitas_registros WHERE recuerdo_token = ?`,
+      [token],
+    );
+    return filas[0] ? conEncuadre(filas[0]) : null;
+  }
+
+  /** Resultado del envío del correo: fecha si salió, o el error (se guarda para reintentar a mano). */
+  async function marcarCorreo(id, { enviado, error }) {
+    await bd.obtener().query(
+      'UPDATE velitas_registros SET correo_enviado_at = IF(?, NOW(), NULL), correo_error = ? WHERE id = ?',
+      [enviado ? 1 : 0, enviado ? null : String(error || 'error').slice(0, 255), id],
+    );
+  }
+
+  return {
+    contarPorDocumento, crear, listar, cambiarEstado, guardarEncuadre, fotoPorId, aprobadasParaPantalla,
+    recuerdoPorToken, marcarCorreo,
+  };
 }
 
 module.exports = { crearRepositorioRegistros };

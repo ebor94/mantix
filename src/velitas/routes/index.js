@@ -10,9 +10,12 @@ const { crearLimites } = require('../middleware/limites');
 const { crearRepositorioRegistros } = require('../repositorios/registros');
 const { crearServicioFotos } = require('../services/fotos.service');
 const { crearServicioRegistro } = require('../services/registrar.service');
+const { crearNotificador } = require('../services/notificador');
+const { componerRecuerdo } = require('../services/recuerdo.service');
 const { crearRouterPublico } = require('./publico.routes');
 const { crearRouterPantalla } = require('./pantalla.routes');
 const { crearRouterPanel } = require('./panel.routes');
+const { crearRouterRecuerdos } = require('./recuerdos.routes');
 
 /**
  * Fábrica inyectable (tests). `bd` = { obtener() }; `obtenerConfig()` devuelve leerEntorno().config.
@@ -21,13 +24,16 @@ function crearRouterVelitas({
   bd, obtenerConfig,
   repo = crearRepositorioRegistros(bd),
   fotos = crearServicioFotos({ dir: () => obtenerConfig().fotosPath }),
-  servicio = crearServicioRegistro({ repo, fotos, obtenerConfig }),
+  notificar = (correo, datos) => crearNotificador(correo).notificar(datos),
+  componer = componerRecuerdo,
+  servicio = crearServicioRegistro({ repo, fotos, obtenerConfig, notificar, componer }),
 }) {
   const router = express.Router();
   const limites = crearLimites(obtenerConfig);
 
   router.use(crearRouterPublico({ obtenerConfig, servicio, limites }));
   router.use('/pantalla', crearRouterPantalla({ repo, fotos, limites }));
+  router.use('/recuerdos', crearRouterRecuerdos({ repo, fotos, limites, componer }));
   router.use('/panel', crearRouterPanel({ obtenerConfig, repo, fotos, limites }));
 
   router.use((req, res) => res.status(404).json({ success: false, motivo: 'NO_ENCONTRADO', message: 'Ruta no encontrada' }));
