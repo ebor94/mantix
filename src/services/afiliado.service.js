@@ -794,14 +794,37 @@ async function getRechazados(usuario) {
 }
 
 /**
+ * Afiliaciones ANULADAS (para el tab "Anulados" y la retoma). Mismo scope por
+ * asesor/empresa que getRechazados.
+ */
+async function getAnulados(usuario) {
+  const where = whereConFiltroAsesorYEmpresa({ anulado: true }, usuario);
+
+  return Afiliado.findAll({
+    where,
+    include: [
+      { model: Beneficiario, as: 'beneficiarios' },
+      { model: Seguro, as: 'seguros' },
+      { model: ContratoValor, as: 'contrato', include: [{ model: Tarifa, as: 'tarifa' }] },
+      { model: Empresa, as: 'empresa' },
+      { model: Convenio, as: 'convenio', attributes: ['id', 'slug', 'nombre'] },
+      { model: Usuario, as: 'asesor', attributes: ['id', 'nombre', 'apellido'] }
+    ],
+    order: [['fechaAnulacion', 'DESC']]
+  });
+}
+
+/**
  * Reenviar una afiliación rechazada para nueva revisión.
  * Solo el asesor que la creó o un super_admin puede reenviarla.
  */
 async function reenviarAfiliacion(id, data, usuario) {
   const afiliado = await Afiliado.findByPk(id);
   if (!afiliado) throw new AppError('Afiliado no encontrado', 404);
-  if (!afiliado.rechazado && !afiliado.rechazadoParcial)
-    throw new AppError('La afiliación no está en estado rechazado', 400);
+  // Se puede reenviar una afiliación RECHAZADA (corrección normal) o ANULADA
+  // (retoma: suscripción la anuló para que el asesor la ajuste y reenvíe).
+  if (!afiliado.rechazado && !afiliado.rechazadoParcial && !afiliado.anulado)
+    throw new AppError('La afiliación no está en estado rechazado ni anulado', 400);
 
   // Validar ownership: solo el asesor dueño o super_admin pueden reenviar.
   // Si no hay usuario autenticado (ruta pública via hash+OTP), se omite el chequeo
@@ -872,6 +895,17 @@ async function reenviarAfiliacion(id, data, usuario) {
     afiliadoData.hashCorreccion = null;
     afiliadoData.motivoRechazo = null;
     afiliadoData.estadoRegistro = 0;
+
+    // Retoma: si la afiliación estaba ANULADA, limpiar la anulación y marcarla
+    // como retoma (esRetoma=1) para que la aprobación NO regenere carné/
+    // certificado/recibo. Conserva vigencias y recibo (no se tocan aquí).
+    if (afiliado.anulado) {
+      afiliadoData.anulado = false;
+      afiliadoData.fechaAnulacion = null;
+      afiliadoData.motivoAnulacion = null;
+      afiliadoData.anuladoPor = null;
+      afiliadoData.esRetoma = 1;
+    }
 
     // Convertir cadenas vacías a null en campos ENUM/nullable (ej: sucursal, novedad)
     const cleanData = nullifyEmpty(afiliadoData);
@@ -1335,6 +1369,7 @@ module.exports = {
   desistirAfiliado,
   rechazarBeneficiarios,
   getRechazados,
+  getAnulados,
   reenviarAfiliacion,
   getAfiliadoByDocumento,
   registrarConsulta,

@@ -157,6 +157,9 @@ router.get('/pendientes', auth, controller.getPendientes);
 // ── GET /afiliados/rechazados — ídem ──────────────────────────────────────
 router.get('/rechazados', auth, controller.getRechazados);
 
+// ── GET /afiliados/anulados — afiliaciones anuladas (tab "Anulados" + retoma) ──
+router.get('/anulados', auth, controller.getAnulados);
+
 // ── GET /afiliados/aprobados — reporte de aprobadas (solo aprobador/admin) ─
 //    Filtrable por rango de fecha de registro: ?desde=YYYY-MM-DD&hasta=YYYY-MM-DD
 router.get('/aprobados', auth, requirePermiso('afiliaciones', 'aprobar'), controller.getAprobados);

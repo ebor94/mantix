@@ -625,7 +625,7 @@ async function getByHash(req, res, next) {
     if (!id) throw new AppError('Enlace inválido o expirado', 400);
     const afiliado = await afiliadoService.getAfiliadoById(id);
     if (!afiliado) throw new AppError('Afiliado no encontrado', 404);
-    if (!afiliado.rechazado && !afiliado.rechazadoParcial) {
+    if (!afiliado.rechazado && !afiliado.rechazadoParcial && !afiliado.anulado) {
       throw new AppError('Esta afiliación no está pendiente de corrección', 400);
     }
     res.json({ success: true, data: afiliado });
@@ -809,6 +809,22 @@ async function getRechazados(req, res, next) {
   }
 }
 
+// GET /afiliados/anulados — afiliaciones anuladas (para el tab "Anulados" del
+// asesor y la retoma). Incluye el hash para que el asesor pueda retomarla vía
+// /corregir/:hash, igual que las rechazadas.
+async function getAnulados(req, res, next) {
+  try {
+    const afiliados = await afiliadoService.getAnulados(req.usuario);
+    const data = afiliados.map(a => ({
+      ...a.toJSON(),
+      hash: a.hashCorreccion || encodeId(a.id)
+    }));
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+}
+
 // ── Aprobación / rechazo ──────────────────────────────────────────────────────
 
 async function aprobar(req, res, next) {
@@ -825,10 +841,15 @@ async function aprobar(req, res, next) {
     const aprobadoPor = [req.usuario?.nombre, req.usuario?.apellido]
       .filter(Boolean).join(' ').trim() || `user:${req.usuario?.id || 'desconocido'}`;
 
+    // Retoma de una afiliación anulada: el carné, el certificado y el recibo ya
+    // se emitieron en la aprobación original. Al re-aprobar NO se genera nada
+    // nuevo (conserva recibo y vigencias); solo cambia a aprobada.
+    if (Number(afiliado.esRetoma) === 1) {
+      logger.info(`[Afiliado.aprobar] Retoma ${afiliado.id} re-aprobada sin re-emitir carné/certificado/recibo.`);
     // OJO: Veolia usa canal='EMPRESARIAL' de forma histórica pero NO es el canal
     // empresarial real (ese es origen ASESOR/CONVENIO_PUBLICO). Veolia debe
     // seguir el flujo normal (certificado + aprobación pública), no la bienvenida.
-    if (afiliado.canal === 'EMPRESARIAL' && afiliado.origen !== 'VEOLIA'
+    } else if (afiliado.canal === 'EMPRESARIAL' && afiliado.origen !== 'VEOLIA'
         && !(await empresaEmiteCertificadoFirma(afiliado.empresaId))) {
       // Canal empresarial: NO lleva certificado ni carné por WhatsApp. En su
       // lugar se dispara el workflow de bienvenida (correo al afiliado + copia
@@ -872,7 +893,7 @@ async function rechazar(req, res, next) {
  */
 async function anular(req, res, next) {
   try {
-    const { motivo } = req.body || {};
+    const { motivo, notificar } = req.body || {};
     if (!motivo || String(motivo).trim() === '') {
       throw new AppError('El motivo de anulación es obligatorio', 400);
     }
@@ -882,10 +903,14 @@ async function anular(req, res, next) {
 
     const anuladoPor = [req.usuario?.nombre, req.usuario?.apellido]
       .filter(Boolean).join(' ').trim() || `user:${req.usuario?.id || 'desconocido'}`;
-    // Fire-and-forget: avisar al cliente (WhatsApp + correo n8n).
-    emitirNotificacionAnulacion(afiliado, String(motivo).trim(), anuladoPor).catch((err) => {
-      logger.warn(`[Afiliado.anular] Notificación falló: ${err?.message || err}`);
-    });
+    // Fire-and-forget: avisar al cliente (WhatsApp + correo n8n). Se omite cuando
+    // la anulación es para RETOMA (notificar === false): es una corrección interna,
+    // no una cancelación real, así que no se molesta al cliente.
+    if (notificar !== false) {
+      emitirNotificacionAnulacion(afiliado, String(motivo).trim(), anuladoPor).catch((err) => {
+        logger.warn(`[Afiliado.anular] Notificación falló: ${err?.message || err}`);
+      });
+    }
 
     res.json({ success: true, message: 'Afiliación anulada exitosamente', data: afiliado });
   } catch (error) {
@@ -1346,6 +1371,7 @@ module.exports = {
   desistir,
   regenerarCertificado,
   getRechazados,
+  getAnulados,
   reenviar,
   solicitarOtp,
   verificarOtp,

@@ -358,6 +358,13 @@ module.exports = (sequelize, DataTypes) => {
       allowNull: true,
       comment: 'Usuario que anuló la afiliación'
     },
+    esRetoma: {
+      type: DataTypes.TINYINT,
+      allowNull: false,
+      defaultValue: 0,
+      field: 'es_retoma',
+      comment: 'Retoma de una anulada: al re-aprobar NO genera carné/certificado/recibo'
+    },
     desistido: {
       type: DataTypes.BOOLEAN,
       allowNull: false,
