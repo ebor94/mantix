@@ -55,6 +55,26 @@ function crearRouterPanel({
     res.json({ success: true, data: { id: Number(req.params.id), encuadre } });
   }));
 
+  // Girar la foto guardada: { grados: 90 | 180 | 270 } (a la derecha). Devuelve las nuevas medidas.
+  router.put('/registros/:id/girar', envolver(async (req, res) => {
+    if (!/^\d+$/.test(req.params.id)) throw noEncontrado('registro');
+    const grados = req.body && req.body.grados;
+    if (![90, 180, 270].includes(grados)) {
+      throw new VelitasError(422, 'VALIDACION', 'Giro inválido', { grados: 'Usa 90, 180 o 270' });
+    }
+    const id = Number(req.params.id);
+    const registro = await repo.fotoPorId(id);
+    if (!registro || !fotos.ruta(registro.foto_ruta)) throw noEncontrado('registro');
+    const nueva = await fotos.girar(registro.foto_ruta, grados);
+    const datos = { foto_ruta: nueva.nombre, foto_bytes: nueva.bytes, foto_ancho: nueva.ancho, foto_alto: nueva.alto };
+    if (!(await repo.reemplazarFoto(id, datos))) {
+      await fotos.borrar([nueva.nombre]);
+      throw noEncontrado('registro');
+    }
+    await fotos.borrar([registro.foto_ruta]);
+    res.json({ success: true, data: { id, foto_ancho: nueva.ancho, foto_alto: nueva.alto, encuadre: null } });
+  }));
+
   router.get('/fotos/:id', envolver(async (req, res) => {
     if (!/^\d+$/.test(req.params.id)) throw noEncontrado('registro');
     const registro = await repo.fotoPorId(Number(req.params.id));

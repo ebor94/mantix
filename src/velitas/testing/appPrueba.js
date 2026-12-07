@@ -23,6 +23,7 @@ function crearAppPrueba(deps = {}, { config = CONFIG } = {}) {
       listar: jest.fn(async () => ({ registros: [], totales: { pendiente: 0, aprobada: 0, rechazada: 0 } })),
       cambiarEstado: jest.fn(async () => true),
       guardarEncuadre: jest.fn(async () => true),
+      reemplazarFoto: jest.fn(async () => true),
       fotoPorId: jest.fn(async () => null),
       aprobadasParaPantalla: jest.fn(async () => []),
       recuerdoPorToken: jest.fn(async () => null),

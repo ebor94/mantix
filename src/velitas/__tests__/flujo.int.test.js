@@ -79,7 +79,9 @@ test('un registro queda pendiente y no sale en pantalla hasta aprobarlo', async 
 
   // Aprobada: aparece solo con el nombre del ser querido y la foto se sirve.
   expect((await (await conToken(t)).estado(registro.id, 'aprobada')).status).toBe(200);
-  expect(await pantalla()).toEqual([{ id: registro.id, nombre: 'José Pérez', ancho: 900, alto: 1200, encuadre: null }]);
+  expect(await pantalla()).toEqual([{
+    id: registro.id, nombre: 'José Pérez', ancho: 900, alto: 1200, encuadre: null, version: expect.stringMatching(/^[0-9a-f]{8}$/),
+  }]);
   const foto = await (await cliente()).get(`${API}/pantalla/fotos/${registro.id}`);
   expect(foto.status).toBe(200);
   expect(foto.headers['content-type']).toBe('image/jpeg');
@@ -198,4 +200,30 @@ test('el correo sale al aprobar, una sola vez, con el encuadre ajustado; si fall
   await esperar();
   expect((await correoDe(otro)).correo_enviado_at).not.toBeNull();
   expect(notificar).toHaveBeenCalledTimes(3);
+});
+
+test('girar una foto la reemplaza, cambia sus medidas, vuelve al encuadre automático y la pantalla ve otra versión', async () => {
+  const sharp = require('sharp');
+  await registrar();
+  const t = await token();
+  const [{ id }] = (await (await conToken(t)).get('/panel/registros')).body.data.registros;
+  await (await conToken(t)).encuadre(id, { zoom: 2, x: 50, y: 50 });
+  await (await conToken(t)).estado(id, 'aprobada');
+  const antes = (await pantalla())[0];
+  const [archivoAntes] = fs.readdirSync(dir);
+
+  const r = await (await cliente()).put(`${API}/panel/registros/${id}/girar`).set('Authorization', `Bearer ${t}`).send({ grados: 90 });
+  expect(r.body).toEqual({ success: true, data: { id, foto_ancho: 1200, foto_alto: 900, encuadre: null } });
+
+  const despues = (await pantalla())[0];
+  expect(despues).toMatchObject({ ancho: 1200, alto: 900, encuadre: null });
+  expect(despues.version).not.toBe(antes.version);
+  const archivos = fs.readdirSync(dir);
+  expect(archivos).toHaveLength(1);
+  expect(archivos[0]).not.toBe(archivoAntes);
+  expect(await sharp(path.join(dir, archivos[0])).metadata()).toMatchObject({ width: 1200, height: 900 });
+
+  const mal = await (await cliente()).put(`${API}/panel/registros/${id}/girar`).set('Authorization', `Bearer ${t}`).send({ grados: 45 });
+  expect(mal.status).toBe(422);
+  expect((await (await cliente()).put(`${API}/panel/registros/999999/girar`).set('Authorization', `Bearer ${t}`).send({ grados: 90 })).status).toBe(404);
 });

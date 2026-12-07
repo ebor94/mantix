@@ -214,3 +214,14 @@ describe('recuerdos (imagen del correo)', () => {
     expect(deps.repo.recuerdoPorToken).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('girar foto', () => {
+  test('exige sesión y un giro válido', async () => {
+    const { app, deps } = crearAppPrueba();
+    expect((await (await cliente(app)).put(`${API}/panel/registros/4/girar`).send({ grados: 90 })).status).toBe(401);
+    const t = await token(app);
+    const r = await (await cliente(app)).put(`${API}/panel/registros/4/girar`).set('Authorization', `Bearer ${t}`).send({ grados: '90' });
+    expect(r.status).toBe(422);
+    expect(deps.repo.reemplazarFoto).not.toHaveBeenCalled();
+  });
+});

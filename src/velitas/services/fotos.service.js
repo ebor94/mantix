@@ -75,11 +75,23 @@ function crearServicioFotos({ dir, convertirHeic = crearConvertidorHeic(), logge
     }));
   }
 
+  /** Gira una foto guardada (90, 180 o 270 grados a la derecha) y la guarda con otro nombre. */
+  async function girar(nombre, grados) {
+    const origen = ruta(nombre);
+    if (!origen) throw new Error('foto no encontrada');
+    const { data, info } = await sharp(await fs.promises.readFile(origen))
+      .rotate(grados)
+      .jpeg({ quality: 90, mozjpeg: true })
+      .toBuffer({ resolveWithObject: true });
+    const guardada = await guardar({ jpg: data });
+    return { ...guardada, ancho: info.width, alto: info.height };
+  }
+
   function ruta(nombre) {
     return NOMBRE_VALIDO.test(nombre) ? path.join(dir(), nombre) : null;
   }
 
-  return { procesar, guardar, borrar, ruta };
+  return { procesar, guardar, borrar, ruta, girar };
 }
 
 module.exports = {

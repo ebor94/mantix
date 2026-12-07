@@ -61,6 +61,17 @@ function crearRepositorioRegistros(bd) {
     return res.affectedRows > 0;
   }
 
+  /** Cambia la foto por otra versión (girada). El encuadre manual ya no aplica: vuelve al automático. */
+  async function reemplazarFoto(id, { foto_ruta: ruta, foto_bytes: bytes, foto_ancho: ancho, foto_alto: alto }) {
+    const [res] = await bd.obtener().query(
+      `UPDATE velitas_registros SET foto_ruta = ?, foto_bytes = ?, foto_ancho = ?, foto_alto = ?,
+              encuadre_zoom = NULL, encuadre_x = NULL, encuadre_y = NULL
+       WHERE id = ?`,
+      [ruta, bytes, ancho, alto, id],
+    );
+    return res.affectedRows > 0;
+  }
+
   async function fotoPorId(id, { soloAprobada = false } = {}) {
     const [filas] = await bd.obtener().query(
       `SELECT id, foto_ruta FROM velitas_registros WHERE id = ?${soloAprobada ? " AND estado = 'aprobada'" : ''}`,
@@ -74,10 +85,11 @@ function crearRepositorioRegistros(bd) {
   async function aprobadasParaPantalla() {
     const [filas] = await bd.obtener().query(
       `SELECT id, nombre_ser_querido AS nombre, foto_ancho AS ancho, foto_alto AS alto,
-              encuadre_zoom, encuadre_x, encuadre_y
+              encuadre_zoom, encuadre_x, encuadre_y, foto_ruta
        FROM velitas_registros WHERE estado = 'aprobada' ORDER BY aprobado_at, id`,
     );
-    return filas.map(conEncuadre);
+    // version: cambia cuando la foto se reemplaza (al girarla), para que la pantalla no use la copia en caché.
+    return filas.map(({ foto_ruta: ruta, ...f }) => ({ ...conEncuadre(f), version: String(ruta).slice(0, 8) }));
   }
 
   /** Lo necesario para dibujar la imagen del correo, por su enlace privado (con el encuadre vigente). */
@@ -125,7 +137,7 @@ function crearRepositorioRegistros(bd) {
   }
 
   return {
-    contarPorDocumento, crear, listar, cambiarEstado, guardarEncuadre, fotoPorId, aprobadasParaPantalla,
+    contarPorDocumento, crear, listar, cambiarEstado, guardarEncuadre, reemplazarFoto, fotoPorId, aprobadasParaPantalla,
     recuerdoPorToken, reservarCorreo, paraCorreo, marcarCorreo,
   };
 }
