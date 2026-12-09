@@ -441,6 +441,7 @@ async function getPublicoEmpresa(req, res, next) {
         nit: e.nit,
         vigenciaInicio: e.vigenciaInicio,
         vigenciaCierre: e.vigenciaCierre,
+        permiteMascotas: e.permiteMascotas,
         planes: (e.planes || []).map(p => ({ planTipo: p.planTipo, valorMensual: p.valorMensual, reglas: p.reglas }))
       }
     });

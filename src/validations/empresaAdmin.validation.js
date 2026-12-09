@@ -19,7 +19,8 @@ const crearEmpresaAdminSchema = Joi.object({
   asesorId: Joi.number().integer().allow(null),
   publicoActivo: Joi.number().valid(0, 1),
   emiteCertificadoFirma: Joi.number().valid(0, 1),
-  interesadosActivo: Joi.number().valid(0, 1)
+  interesadosActivo: Joi.number().valid(0, 1),
+  permiteMascotas: Joi.number().valid(0, 1)
 });
 
 const editarEmpresaAdminSchema = Joi.object({
@@ -33,7 +34,8 @@ const editarEmpresaAdminSchema = Joi.object({
   asesorId: Joi.number().integer().allow(null),
   publicoActivo: Joi.number().valid(0, 1),
   emiteCertificadoFirma: Joi.number().valid(0, 1),
-  interesadosActivo: Joi.number().valid(0, 1)
+  interesadosActivo: Joi.number().valid(0, 1),
+  permiteMascotas: Joi.number().valid(0, 1)
 }).min(1);
 
 const editarPlanSchema = Joi.object({

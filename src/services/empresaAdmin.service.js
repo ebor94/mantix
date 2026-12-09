@@ -71,6 +71,7 @@ async function crearEmpresa(payload) {
       publicoActivo: payload.publicoActivo != null ? payload.publicoActivo : 0,
       emiteCertificadoFirma: payload.emiteCertificadoFirma != null ? payload.emiteCertificadoFirma : 0,
       interesadosActivo: payload.interesadosActivo != null ? payload.interesadosActivo : 0,
+      permiteMascotas: payload.permiteMascotas != null ? payload.permiteMascotas : 0,
       activo: 1
     }, { transaction: t });
 

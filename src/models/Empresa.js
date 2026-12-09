@@ -71,6 +71,12 @@ module.exports = (sequelize, DataTypes) => {
       defaultValue: 0,
       field: 'interesados_activo'
     },
+    permiteMascotas: {
+      type: DataTypes.TINYINT(1),
+      allowNull: false,
+      defaultValue: 0,
+      field: 'permite_mascotas'
+    },
   }, {
     tableName: 'empresas',
     timestamps: true

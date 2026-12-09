@@ -6,6 +6,7 @@ async function buscarEmpresa(req, res, next) {
     res.json({ success: true, data: {
       id: empresa.id, nit: empresa.nit, nombre: empresa.nombre,
       vigenciaInicio: empresa.vigenciaInicio, vigenciaCierre: empresa.vigenciaCierre,
+      permiteMascotas: empresa.permiteMascotas,
       planes: (empresa.planes || []).map(p => ({
         planTipo: p.planTipo, valorMensual: p.valorMensual, reglas: p.reglas, activo: p.activo
       }))
