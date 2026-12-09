@@ -5,6 +5,7 @@
 const Joi = require('joi');
 const { diaISO, diaDelMes, motivoNoCompra } = require('./comunes');
 const { hoyBogotaISO } = require('../utils/fechas');
+const { MOTIVOS_NO_COMPRA, SIN_MOTIVO } = require('../utils/motivosNoCompra');
 
 // Fecha de nacimiento: día sin hora y no posterior a hoy en Colombia.
 const diaNacimiento = diaISO.custom((dia, helpers) => (dia > hoyBogotaISO() ? helpers.error('any.invalid') : dia));
@@ -201,6 +202,23 @@ const reportes = {
     fecha:    Joi.date().iso(),  // legacy: día único
     desde:    Joi.date().iso(),  // nuevo: rango
     hasta:    Joi.date().iso()
+  }),
+  // Reportes de Prenecesidad (spec 2026-12-09). El rango se completa y se revisa en el controlador.
+  prenecNuevos: Joi.object({
+    desde:     diaISO,
+    hasta:     diaISO,
+    origen:    Joi.string().valid('todos', 'asesor', 'lista').default('todos'),
+    asesor_id: Joi.number().integer().min(1),
+    page:      Joi.number().integer().min(1).default(1),
+    limit:     Joi.number().integer().min(1).max(100).default(50)
+  }),
+  prenecDescartados: Joi.object({
+    desde:     diaISO,
+    hasta:     diaISO,
+    motivo:    Joi.any().valid(...MOTIVOS_NO_COMPRA, SIN_MOTIVO),
+    asesor_id: Joi.number().integer().min(1),
+    page:      Joi.number().integer().min(1).default(1),
+    limit:     Joi.number().integer().min(1).max(100).default(50)
   })
 };
 
