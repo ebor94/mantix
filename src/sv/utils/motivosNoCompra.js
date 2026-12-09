@@ -16,4 +16,8 @@ const MOTIVOS_NO_COMPRA = [
 // Código del estado que pide el motivo (en producción, el 6 del grupo Telemercadeo).
 const ESTADO_DESCARTADO = 'DESCARTADO';
 
-module.exports = { MOTIVOS_NO_COMPRA, MOTIVO_OTRO, ESTADO_DESCARTADO };
+// Filtro del reporte de descartados (spec 2026-12-09): los que no tienen motivo, como los
+// descartados antes de la migración 033 o los cargados desde el Excel de telemercadeo.
+const SIN_MOTIVO = 'SIN_MOTIVO';
+
+module.exports = { MOTIVOS_NO_COMPRA, MOTIVO_OTRO, ESTADO_DESCARTADO, SIN_MOTIVO };
