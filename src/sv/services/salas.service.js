@@ -1,8 +1,9 @@
 /**
  * sv/services/salas.service.js
  * Visitas de Prenecesidad en salas de velación (spec 2026-11-18).
- * Lee los homenajes en curso de Homenajes360 y vincula a su contratante con un
- * cliente de Prenecesidad.
+ * Lee los homenajes en curso de Homenajes360 y vincula con un cliente de
+ * Prenecesidad al contratante de la orden en el ERP o, sin él, al solicitante
+ * de la asistencia (spec 2026-12-09).
  */
 const { Op } = require('sequelize');
 const {
@@ -68,11 +69,18 @@ function nombreDe(usuario) {
   return usuario ? `${usuario.usr_nombre || ''} ${usuario.usr_apellido || ''}`.trim() : null;
 }
 
+function nombrePersona(persona) {
+  const nombre = [persona?.persona_nombre, persona?.persona_apellido].filter(Boolean).join(' ').trim();
+  return nombre || null;
+}
+
+// nombre: la persona que de verdad quedó vinculada (la ventana de gestiones lo muestra).
 function clienteDe(vinculo, user) {
   const p = vinculo?.prospecto;
   if (!p) return null;
   return {
     prosp_id: p.prosp_id,
+    nombre: nombrePersona(p.persona),
     es_mio: p.prosp_asesor_id === user.usr_id,
     duenio_nombre: nombreDe(p.asesor),
     estado_nombre: p.estado?.estado_nombre || null
@@ -89,6 +97,7 @@ async function armar(homenajes, user, cat) {
         model: SvProspecto, as: 'prospecto',
         attributes: ['prosp_id', 'prosp_asesor_id'],
         include: [
+          { model: SvPersona, as: 'persona', attributes: ['persona_nombre', 'persona_apellido'] },
           { model: SvUsuario, as: 'asesor', attributes: ['usr_nombre', 'usr_apellido'] },
           { model: SvEstado,  as: 'estado', attributes: ['estado_nombre'] }
         ]
@@ -217,9 +226,19 @@ async function atender(homenajeId, user, body = {}) {
   const existente = await SvSalaContratante.findOne({ where: { sc_homenaje_sala_id: homenajeId } });
   if (existente) return respuestaVinculo(existente.sc_prosp_id, user, false);
 
-  const telefono = primerTelefonoValido(h.contratante_telefono) || primerTelefonoValido(body.telefono);
+  // A quién se atiende (spec 2026-12-09): al contratante de la orden en el ERP (el
+  // cotizante) y, si el ERP no responde o no lo tiene, al contacto de la asistencia
+  // en H360 (el solicitante). Nunca se mezclan: el teléfono del solicitante no
+  // completa al contratante, que es otra persona. Se lee antes de la transacción
+  // para no retener bloqueos mientras el ERP contesta (tope de 10 s).
+  const delErp = await datosServicio.contratanteDe(h.contrato);
+  const aAtender = formatearNombre(delErp?.nombre)
+    ? { nombre: delErp.nombre, telefono: delErp.telefono, origen: 'ERP' }
+    : { nombre: h.contratante_nombre, telefono: h.contratante_telefono, origen: 'H360' };
+
+  const telefono = primerTelefonoValido(aAtender.telefono) || primerTelefonoValido(body.telefono);
   if (!telefono) throw new SalaError('TELEFONO_REQUERIDO', 422, 'Escribe un teléfono válido del contratante');
-  const nombre = formatearNombre(h.contratante_nombre) || formatearNombre(body.nombre);
+  const nombre = formatearNombre(aAtender.nombre) || formatearNombre(body.nombre);
   if (!nombre) throw new SalaError('NOMBRE_REQUERIDO', 422, 'Escribe el nombre del contratante');
 
   const persona = await personaPorTelefono(telefono, nombre);
@@ -281,7 +300,7 @@ async function atender(homenajeId, user, body = {}) {
     throw e;
   }
 
-  logger.info(`[SALA_ATENDER] homenaje_sala_id=${homenajeId} prosp_id=${prospId} usr_id=${user.usr_id} creado=${creado}`);
+  logger.info(`[SALA_ATENDER] homenaje_sala_id=${homenajeId} prosp_id=${prospId} usr_id=${user.usr_id} creado=${creado} origen=${aAtender.origen}`);
   return respuestaVinculo(prospId, user, creado);
 }
 

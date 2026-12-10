@@ -20,7 +20,7 @@ jest.mock('../src/sv/services/homenajesSala.repo', () => ({
 }));
 jest.mock('../src/sv/services/personas.service', () => ({ buscarPorTelefono: jest.fn(), crear: jest.fn() }));
 jest.mock('../src/sv/services/gestiones.service', () => ({ crear: jest.fn(), historial: jest.fn() }));
-jest.mock('../src/sv/services/datosServicio', () => ({ armar: jest.fn() }));
+jest.mock('../src/sv/services/datosServicio', () => ({ armar: jest.fn(), contratanteDe: jest.fn() }));
 jest.mock('../src/sv/services/cambiosDatos.service', () => ({ registrarCambios: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
@@ -95,7 +95,8 @@ describe('listar', () => {
     repo.listarEnCurso.mockResolvedValue([H(55), H(56), H(57)]);
     M.SvSalaContratante.findAll.mockResolvedValue([
       { sc_homenaje_sala_id: 56, sc_prosp_id: 900,
-        prospecto: { prosp_id: 900, prosp_asesor_id: 7, asesor: { usr_nombre: 'Denis', usr_apellido: 'Moreno' }, estado: { estado_nombre: 'Interesado' } } },
+        prospecto: { prosp_id: 900, prosp_asesor_id: 7, persona: { persona_nombre: 'Marta', persona_apellido: 'Gomez' },
+          asesor: { usr_nombre: 'Denis', usr_apellido: 'Moreno' }, estado: { estado_nombre: 'Interesado' } } },
       { sc_homenaje_sala_id: 57, sc_prosp_id: 901,
         prospecto: { prosp_id: 901, prosp_asesor_id: 8, asesor: { usr_nombre: 'Carmen', usr_apellido: 'Contreras' }, estado: { estado_nombre: 'Contactado' } } }
     ]);
@@ -110,14 +111,17 @@ describe('listar', () => {
     expect(a.visitas).toEqual([]);
     expect(a.puede_atender).toBe(true);
     expect(a.sala_nombre).toBe('Sala 3');
-    expect(b.cliente).toEqual({ prosp_id: 900, es_mio: true, duenio_nombre: 'Denis Moreno', estado_nombre: 'Interesado' });
-    expect(c.cliente).toEqual({ prosp_id: 901, es_mio: false, duenio_nombre: 'Carmen Contreras', estado_nombre: 'Contactado' });
+    expect(b.cliente).toEqual({ prosp_id: 900, nombre: 'Marta Gomez', es_mio: true, duenio_nombre: 'Denis Moreno', estado_nombre: 'Interesado' });
+    expect(c.cliente).toEqual({ prosp_id: 901, nombre: null, es_mio: false, duenio_nombre: 'Carmen Contreras', estado_nombre: 'Contactado' });
     expect(c.visitas).toEqual([
       { asesor_nombre: 'Denis Moreno', fecha_hora: '2026-11-18T15:05:00' },
       { asesor_nombre: 'Carmen Contreras', fecha_hora: '2026-11-18T10:40:00' }
     ]);
     const consultaVisitas = M.SvGestion.findAll.mock.calls[0][0];
     expect(consultaVisitas.order).toEqual([['gest_fecha_hora', 'DESC']]);
+    const consultaVinculos = M.SvSalaContratante.findAll.mock.calls[0][0];
+    expect(consultaVinculos.include[0].include).toContainEqual(
+      { model: M.SvPersona, as: 'persona', attributes: ['persona_nombre', 'persona_apellido'] });
   });
 
   test('supervisor y super admin ven la lista sin poder atender', async () => {
@@ -207,6 +211,7 @@ describe('atender', () => {
     M.SvSalaContratante.findOne.mockResolvedValue(null);
     M.SvGestion.findOne.mockResolvedValue(null);
     M.SvProspecto.update.mockResolvedValue([1]);
+    datosServicio.contratanteDe.mockResolvedValue(null);
   });
 
   test('403 para supervisor', async () => {
@@ -499,6 +504,73 @@ describe('atender', () => {
       });
   });
 
+  describe('a quién atiende (spec 2026-12-09)', () => {
+    const personas = require('../src/sv/services/personas.service');
+    const logger = require('../src/utils/logger');
+    const lineaLog = () => logger.info.mock.calls.map((c) => c[0]).find((l) => l.includes('SALA_ATENDER'));
+
+    beforeEach(() => {
+      personas.buscarPorTelefono.mockResolvedValue(null);
+      personas.crear.mockResolvedValue({ persona_id: 500 });
+      M.SvProspecto.findOne.mockResolvedValue(null);
+      M.SvProspecto.create.mockResolvedValue({ prosp_id: 905 });
+      M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(905, 7));
+    });
+
+    test('con el contratante del ERP completo crea el cliente con él', async () => {
+      datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN  RUIZ PEREZ', telefono: '310 987 6543' });
+      await salas.atender(55, ASESOR, {});
+      expect(datosServicio.contratanteDe).toHaveBeenCalledWith('C-9');
+      expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Juan Ruiz Perez', persona_telefono_principal: '3109876543' });
+      expect(lineaLog()).toBe('[SALA_ATENDER] homenaje_sala_id=55 prosp_id=905 usr_id=7 creado=true origen=ERP');
+    });
+
+    test('sin contratante en el ERP crea el cliente con el solicitante de H360', async () => {
+      await salas.atender(55, ASESOR, {});
+      expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Marta Gomez', persona_telefono_principal: '3001234567' });
+      expect(lineaLog()).toMatch(/ origen=H360$/);
+    });
+
+    test('un contratante del ERP sin nombre cuenta como sin contratante', async () => {
+      datosServicio.contratanteDe.mockResolvedValue({ nombre: '  ', telefono: '3109876543' });
+      await salas.atender(55, ASESOR, {});
+      expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Marta Gomez', persona_telefono_principal: '3001234567' });
+    });
+
+    test('contratante del ERP sin teléfono válido: 422 aunque el solicitante tenga uno', async () => {
+      datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: 'no tiene' });
+      await esperarError(salas.atender(55, ASESOR, {}), 'TELEFONO_REQUERIDO', 422);
+      expect(personas.buscarPorTelefono).not.toHaveBeenCalled();
+      expect(personas.crear).not.toHaveBeenCalled();
+    });
+
+    test('contratante del ERP sin teléfono más el teléfono escrito: nombre del ERP y teléfono escrito', async () => {
+      datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: null });
+      await salas.atender(55, ASESOR, { nombre: 'Otro Nombre', telefono: '312 555 0101' });
+      expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Juan Ruiz', persona_telefono_principal: '3125550101' });
+    });
+
+    test('lee el ERP antes de abrir la transacción', async () => {
+      datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: '3109876543' });
+      await salas.atender(55, ASESOR, {});
+      expect(datosServicio.contratanteDe.mock.invocationCallOrder[0])
+        .toBeLessThan(M.sequelize.transaction.mock.invocationCallOrder[0]);
+    });
+
+    test('con vínculo existente no lee el ERP', async () => {
+      M.SvSalaContratante.findOne.mockResolvedValue({ sc_homenaje_sala_id: 55, sc_prosp_id: 901 });
+      M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(901, 8));
+      await salas.atender(55, ASESOR, {});
+      expect(datosServicio.contratanteDe).not.toHaveBeenCalled();
+    });
+
+    test('el log no lleva el nombre ni el teléfono del ERP', async () => {
+      datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: '3109876543' });
+      await salas.atender(55, ASESOR, {});
+      expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/juan|3109876543/i);
+    });
+  });
+
   test('el log lleva solo identificadores', async () => {
     const personas = require('../src/sv/services/personas.service');
     const logger = require('../src/utils/logger');
@@ -508,7 +580,7 @@ describe('atender', () => {
     M.SvProspecto.findByPk.mockResolvedValue(prospectoCompleto(905, 7));
     await salas.atender(55, ASESOR, {});
     const linea = logger.info.mock.calls.map((c) => c[0]).find((l) => l.includes('SALA_ATENDER'));
-    expect(linea).toBe('[SALA_ATENDER] homenaje_sala_id=55 prosp_id=905 usr_id=7 creado=true');
+    expect(linea).toBe('[SALA_ATENDER] homenaje_sala_id=55 prosp_id=905 usr_id=7 creado=true origen=H360');
     expect(linea).not.toMatch(/3001234567|Marta/i);
   });
 });

@@ -9,6 +9,9 @@ const { sequelize } = require('../models');
 const ESTADO_FINALIZADO = 'FINALIZADO';
 const EXEQUIA_CANCELADA = 'CANCELADA';
 
+// contratante_nombre y contratante_telefono son el contacto de la asistencia: quien
+// pidió el servicio en H360. Desde la spec 2026-12-09 GenFlow lo muestra como
+// "Solicitante"; el contratante del contrato sale del ERP (datosServicio).
 const SELECT_HOMENAJE = `
   SELECT h.id, h.asistencia_id, h.estado, h.created_at AS registrado_at,
          sv.nombre AS sala_nombre, s.nombre AS sede_nombre,
