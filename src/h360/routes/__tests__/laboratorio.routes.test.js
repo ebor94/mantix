@@ -143,9 +143,17 @@ afterAll(() => {
 
 // ── Todo el módulo pasa por verifyToken ───────────────────────────────────
 describe('el módulo entero exige JWT', () => {
-  // La lista completa de la tabla «API» de la especificación. Es también la
-  // prueba de que cada una está montada: una ruta que no existe no da 401, da
-  // 404, y este test falla.
+  // La lista completa de la tabla «API» de la especificación.
+  //
+  // ESTO NO PRUEBA QUE LA RUTA ESTÉ MONTADA, aunque una versión anterior de
+  // este comentario lo afirmaba. `verifyToken` se monta en el padre
+  // (`router.use('/laboratorio', verifyToken, …)` en `routes/index.js`), así
+  // que CUALQUIER path bajo ese prefijo responde 401 sin token, exista la ruta
+  // o no. Una ruta que nadie montó pasa esta lista en verde.
+  //
+  // Medido: al agregar `/registros/:id/evidencias` a esta lista antes de
+  // montarla, la fila pasó igual. El montaje lo prueban las suites de cada
+  // endpoint, que llaman con sesión y esperan algo distinto de 404.
   const RUTAS = [
     ['get',   '/api/h360/laboratorio/laboratorios'],
     ['get',   '/api/h360/laboratorio/actividades'],
