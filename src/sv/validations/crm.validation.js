@@ -203,6 +203,14 @@ const reportes = {
     desde:    Joi.date().iso(),  // nuevo: rango
     hasta:    Joi.date().iso()
   }),
+  // Gestiones de un asesor en el rango del panel (spec 2026-12-10). El panel manda las dos fechas.
+  equipoGestiones: Joi.object({
+    asesor_id: Joi.number().integer().min(1).required(),
+    desde:     diaISO.required(),
+    hasta:     diaISO.required(),
+    page:      Joi.number().integer().min(1).default(1),
+    limit:     Joi.number().integer().min(1).max(100).default(20)
+  }),
   // Reportes de Prenecesidad (spec 2026-12-09). El rango se completa y se revisa en el controlador.
   prenecNuevos: Joi.object({
     desde:     diaISO,

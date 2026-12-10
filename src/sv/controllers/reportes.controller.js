@@ -7,6 +7,7 @@ const { SvGrupo } = require('../models');
 const { ok, fail } = require('../utils/response');
 const { ERROR_CODES, ROLES, ROLES_SUPERVISORES } = require('../config/constants');
 const { areaIdsAccesibles, grupoIdsAccesibles, usuariosAccesibles } = require('../utils/acceso');
+const logger = require('../../utils/logger');
 
 // Se limitan por grupo; JEFE_PAP, siempre al grupo PAP; los demás supervisores, por área.
 const ROLES_POR_GRUPO = [ROLES.SUPERVISOR, ROLES.COORDINADOR_PREVISION];
@@ -14,6 +15,7 @@ const GRUPO_PAP_ID = 3;
 
 const rolDe = (user) => user.rol?.rol_codigo;
 const prohibido = (res, mensaje) => fail(res, 403, ERROR_CODES.FORBIDDEN, mensaje);
+const invalido = (res, mensaje) => fail(res, 422, ERROR_CODES.VALIDATION_ERROR, mensaje);
 
 // null = sin límite. Como número: los ids pueden llegar como texto.
 const incluye = (ids, id) => ids === null || ids.map(Number).includes(Number(id));
@@ -100,4 +102,20 @@ async function equipo(req, res) {
   return ok(res, r);
 }
 
-module.exports = { dashboard, asesor, equipo };
+// Gestiones de un asesor en el rango del panel (spec 2026-12-10): las mismas que cuenta `equipo`.
+// El acceso es el de /asesor/:id, pero solo para jefes, como `equipo`.
+async function equipoGestiones(req, res, next) {
+  try {
+    if (!ROLES_SUPERVISORES.includes(rolDe(req.user))) return prohibido(res, 'Solo SUPERVISOR+ pueden ver el equipo');
+    const { asesor_id: asesorId, desde, hasta, page, limit } = req.query;
+    if (desde > hasta) return invalido(res, 'La fecha Desde no puede ser mayor que Hasta');
+    if (!(await asesorAlAlcance(req.user, asesorId))) return prohibido(res, 'Fuera de tu alcance');
+    const r = await reportes.gestionesDeAsesor(asesorId, { desde, hasta, page, limit });
+    logger.info(`[REPORTE_EQUIPO_GESTIONES] usr_id=${req.user.usr_id} asesor_id=${asesorId} desde=${desde} hasta=${hasta} total=${r.total}`);
+    return ok(res, r);
+  } catch (e) {
+    return next(e);
+  }
+}
+
+module.exports = { dashboard, asesor, equipo, equipoGestiones };

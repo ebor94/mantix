@@ -1,13 +1,14 @@
 /** Quién puede ver cada reporte, con el svAreaGuard, el validate y el acceso.js reales. */
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../src/sv/models', () => ({ SvUsuario: { findAll: jest.fn() }, SvGrupo: { findByPk: jest.fn() } }));
-jest.mock('../src/sv/services/reportes.service', () => ({ dashboardArea: jest.fn(), reporteAsesor: jest.fn(), reporteEquipo: jest.fn() }));
+jest.mock('../src/sv/services/reportes.service', () => ({ dashboardArea: jest.fn(), reporteAsesor: jest.fn(), reporteEquipo: jest.fn(), gestionesDeAsesor: jest.fn() }));
 
 const express = require('express');
 const request = require('supertest');
 const { Op } = require('sequelize');
 const M = require('../src/sv/models');
 const reportes = require('../src/sv/services/reportes.service');
+const logger = require('../src/utils/logger');
 const { svAreaGuard } = require('../src/sv/middleware/svAreaGuard');
 const { capturarAsync } = require('../src/sv/utils/capturarAsync');
 const { svErrorHandler } = require('../src/sv/middleware/svErrorHandler');
@@ -64,6 +65,7 @@ beforeEach(() => {
   reportes.dashboardArea.mockResolvedValue({ kpis: {} });
   reportes.reporteAsesor.mockResolvedValue({ totales: {} });
   reportes.reporteEquipo.mockResolvedValue({ asesores: [] });
+  reportes.gestionesDeAsesor.mockResolvedValue({ total: 4, items: [] });
 });
 afterEach(cerrarTodos);
 
@@ -268,5 +270,81 @@ describe('GET /dashboard', () => {
   test('los tres a la vez, si todos están a su alcance', async () => {
     expect((await pedir(ADMIN, 'dashboard?asesor_id=9&grupo_id=11&area_id=1')).status).toBe(200);
     expect(alcance()).toEqual({ areaId: 1, grupoId: 11, asesorId: 9 });
+  });
+});
+
+describe('GET /equipo/gestiones', () => {
+  const RANGO = 'desde=2026-12-01&hasta=2026-12-10';
+  const JEFES = ASESORES.filter(([, , , user]) => ![ASESOR, AGENTE, OTRO_ROL].includes(user));
+
+  test.each(JEFES)('%s, %s → %i', async (_rol, _cual, estado, user, id) => {
+    const r = await pedir(user, `equipo/gestiones?asesor_id=${id}&${RANGO}`);
+    expect(r.status).toBe(estado);
+    expect(reportes.gestionesDeAsesor).toHaveBeenCalledTimes(estado === 200 ? 1 : 0);
+    if (estado === 200) {
+      expect(reportes.gestionesDeAsesor).toHaveBeenCalledWith(id, { desde: '2026-12-01', hasta: '2026-12-10', page: 1, limit: 20 });
+    } else {
+      expect(r.body).toEqual({ success: false, error: 'FORBIDDEN', message: 'Fuera de tu alcance' });
+    }
+  });
+
+  test.each([['ASESOR', ASESOR], ['AGENTE_SVC', AGENTE], ['un rol desconocido', OTRO_ROL]])('%s no ve las gestiones de nadie, ni las suyas', async (_n, user) => {
+    for (const id of [7, 8]) {
+      const r = await pedir(user, `equipo/gestiones?asesor_id=${id}&${RANGO}`);
+      expect(r.status).toBe(403);
+      expect(r.body).toEqual({ success: false, error: 'FORBIDDEN', message: 'Solo SUPERVISOR+ pueden ver el equipo' });
+    }
+    expect(reportes.gestionesDeAsesor).not.toHaveBeenCalled();
+  });
+
+  test('un asesor inactivo no está entre los accesibles', async () => {
+    M.SvUsuario.findAll.mockResolvedValue([]);
+    expect((await pedir(SUPERVISOR, `equipo/gestiones?asesor_id=8&${RANGO}`)).status).toBe(403);
+    expect(reportes.gestionesDeAsesor).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['sin asesor_id', RANGO],
+    ['sin desde', 'asesor_id=8&hasta=2026-12-10'],
+    ['sin hasta', 'asesor_id=8&desde=2026-12-01'],
+    ['con limit mayor que 100', `asesor_id=8&${RANGO}&limit=101`],
+    ['con una fecha que no es fecha', 'asesor_id=8&desde=ayer&hasta=2026-12-10']
+  ])('%s → 422', async (_n, q) => {
+    const r = await pedir(SUPERVISOR, `equipo/gestiones?${q}`);
+    expect(r.status).toBe(422);
+    expect(r.body.error).toBe('VALIDATION_ERROR');
+    expect(reportes.gestionesDeAsesor).not.toHaveBeenCalled();
+  });
+
+  test('Desde mayor que Hasta → 422 sin consultar', async () => {
+    const r = await pedir(SUPERVISOR, 'equipo/gestiones?asesor_id=8&desde=2026-12-10&hasta=2026-12-01');
+    expect(r.status).toBe(422);
+    expect(r.body).toEqual({ success: false, error: 'VALIDATION_ERROR', message: 'La fecha Desde no puede ser mayor que Hasta' });
+    expect(reportes.gestionesDeAsesor).not.toHaveBeenCalled();
+  });
+
+  test('el mismo día en Desde y Hasta vale', async () => {
+    expect((await pedir(SUPERVISOR, 'equipo/gestiones?asesor_id=8&desde=2026-12-10&hasta=2026-12-10')).status).toBe(200);
+  });
+
+  test('pasa la página y el tamaño pedidos, y responde lo del servicio', async () => {
+    const datos = { desde: '2026-12-01', hasta: '2026-12-10', total: 45, page: 2, limit: 20, hasMore: true, items: [{ gest_id: 1 }] };
+    reportes.gestionesDeAsesor.mockResolvedValue(datos);
+    const r = await pedir(SUPERVISOR, `equipo/gestiones?asesor_id=8&${RANGO}&page=2&limit=20`);
+    expect(r.status).toBe(200);
+    expect(reportes.gestionesDeAsesor).toHaveBeenCalledWith(8, { desde: '2026-12-01', hasta: '2026-12-10', page: 2, limit: 20 });
+    expect(r.body).toEqual({ success: true, data: datos });
+  });
+
+  test('deja en el log quién consultó, a qué asesor, el rango y el total', async () => {
+    await pedir(SUPERVISOR, `equipo/gestiones?asesor_id=8&${RANGO}`);
+    expect(logger.info).toHaveBeenCalledWith('[REPORTE_EQUIPO_GESTIONES] usr_id=7 asesor_id=8 desde=2026-12-01 hasta=2026-12-10 total=4');
+  });
+
+  test('un error del servicio llega al manejador de errores', async () => {
+    reportes.gestionesDeAsesor.mockRejectedValue(new Error('se cayó la base'));
+    const r = await pedir(SUPERVISOR, `equipo/gestiones?asesor_id=8&${RANGO}`);
+    expect(r.status).toBe(500);
+    expect(r.body.success).toBe(false);
   });
 });
