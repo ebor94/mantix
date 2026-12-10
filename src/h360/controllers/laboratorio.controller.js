@@ -1105,6 +1105,82 @@ async function omitirTarea(req, res, next) {
  */
 
 /**
+ * QUÉ fotos tiene un registro.
+ *
+ * `GET /laboratorio/evidencia/:id` sirve UNA foto por id de FILA de evidencia,
+ * y hasta acá nadie podía saber qué ids pedir: el historial muestra el conteo
+ * (`evidencias`, el COUNT de `SELECT_REGISTRO`), no los ids. Este es el eslabón
+ * del medio, y por eso devuelve lo mínimo para armar el visor y pedir cada foto.
+ *
+ * `ruta` NO ESTÁ y no es un olvido: es la ruta en disco con la que
+ * `servirEvidencia` abre el archivo. Al frontend no le sirve —la foto se pide
+ * por id— y publicarla filtra la estructura del servidor. Las columnas van
+ * enumeradas por eso: un `SELECT *` la devolvería sin que nadie lo decida.
+ *
+ * `en_drive` es `drive_file_id IS NOT NULL` y no el id: la pantalla solo
+ * necesita saber si la copia existe, y el id del archivo en Drive es un dato de
+ * la integración que no tiene por qué salir del servidor.
+ *
+ * `created_at` se formatea en SQL. El pool no fija `dateStrings`, así que un
+ * TIMESTAMP crudo vuelve como objeto, Express lo serializa en UTC y en Colombia
+ * (UTC-5) la hora de la foto se vería cinco horas antes —y la de una foto
+ * tomada antes de las 5 a.m., con el día corrido.
+ */
+const SQL_EVIDENCIAS_DEL_REGISTRO = `
+  SELECT id, nombre_original, mime, bytes,
+         DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS created_at,
+         (drive_file_id IS NOT NULL) AS en_drive
+    FROM ${TABLA_EVIDENCIA}
+   WHERE registro_id = ?
+   ORDER BY id`
+
+/**
+ * Que el registro exista es una pregunta aparte, no un efecto de la lista: un
+ * registro inexistente es 404 y uno sin fotos es `[]`, y la pantalla los muestra
+ * distinto. Si las dos cosas respondieran `[]`, un id equivocado se vería como
+ * «este registro no tiene fotos», que es justo lo contrario de lo que pasó.
+ *
+ * El alias es PROPIO de esta consulta para poder distinguirla de la otra sin
+ * mirar un COUNT: `SELECT_REGISTRO` de este mismo controlador ya lleva un
+ * `COUNT(*)` de evidencias, y un patrón genérico confundiría las dos.
+ */
+const SQL_REGISTRO_EXISTE = `
+  SELECT 1 AS registro_existe FROM h360_lab_registro WHERE id = ?`
+
+/** GET /laboratorio/registros/:id/evidencias */
+async function listarEvidencias(req, res, next) {
+  try {
+    const id = enteroPositivo(req.params?.id)
+    if (!id) return res.status(400).json({ mensaje: 'Identificador de registro inválido' })
+
+    // `[[fila]]` y `fila?.campo`, no `[[{ registro_existe }]]`: con cero filas,
+    // desestructurar un objeto de `undefined` lanza un TypeError que se va por
+    // `next(err)` y se ve como un 500 sin causa.
+    const [[fila]] = await db.query(SQL_REGISTRO_EXISTE, [id])
+    if (!fila?.registro_existe)
+      return res.status(404).json({ mensaje: 'Ese registro no existe' })
+
+    const [filas] = await db.query(SQL_EVIDENCIAS_DEL_REGISTRO, [id])
+
+    // Se arma campo por campo en vez de reenviar la fila: es la segunda tranca
+    // de que `ruta` no viaje. La primera es la lista de columnas del SELECT;
+    // esta sobrevive a que alguien la cambie.
+    //
+    // `en_drive` llega como 1/0 —MySQL no tiene booleano— y sale como booleano:
+    // así el frontend no tiene que saber que el 0 de MySQL no es `false` en un
+    // JSON.
+    res.json(filas.map(f => ({
+      id:              f.id,
+      nombre_original: f.nombre_original,
+      mime:            f.mime,
+      bytes:           f.bytes,
+      created_at:      f.created_at,
+      en_drive:        !!f.en_drive,
+    })))
+  } catch (err) { next(err) }
+}
+
+/**
  * GET /laboratorio/evidencia/:id — el binario, con el token en la cabecera.
  *
  * Es el handler del servicio de vehículos montado sobre la tabla de acá. No se
@@ -1124,7 +1200,7 @@ module.exports = {
   listarActividades, crearActividad, actualizarActividad,
   listarReglas, crearRegla, actualizarRegla,
   tablero,
-  registrar, omitirTarea, servirEvidencia,
+  registrar, omitirTarea, listarEvidencias, servirEvidencia,
   // Expuestos para las pruebas y para quien tenga que decidir lo mismo: la
   // lista de roles que registran es la que el tablero manda en el dato, y
   // `camposDeFrecuencia` es el espejo de los dos CHECK de la tabla.

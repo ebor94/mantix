@@ -38,7 +38,7 @@ jest.mock('../../config/db')
 
 const mockEspia = nombre => jest.fn((req, res) => res.status(200).json({ handler: nombre, params: req.params }))
 
-// LAS ONCE que exporta `laboratorio.controller` y que alguna ruta nombra.
+// LAS DOCE que exporta `laboratorio.controller` y que alguna ruta nombra.
 // `routes/index.js` exige que el controlador exporte CADA función que una ruta
 // nombre: si falta una, `router.get` recibe undefined y la suite entera falla
 // con «Route.get() requires a callback function but got [object Undefined]».
@@ -49,7 +49,7 @@ const mockEspia = nombre => jest.fn((req, res) => res.status(200).json({ handler
 const mockNombresCtrl = ['listarLaboratorios',
   'listarActividades', 'crearActividad', 'actualizarActividad',
   'listarReglas', 'crearRegla', 'actualizarRegla',
-  'tablero', 'registrar', 'omitirTarea', 'servirEvidencia']
+  'tablero', 'registrar', 'omitirTarea', 'listarEvidencias', 'servirEvidencia']
 
 // Las tres del controlador de informes. `historial` también se monta, en
 // `GET /registros`.
@@ -62,8 +62,8 @@ const mockNombresInf = ['cumplimiento', 'porPersona', 'historial']
 // router: lo monta el index, fuera de verifyToken.
 const mockNombresVehiculos = ['listarActividades', 'crearActividad', 'actualizarActividad',
   'listarReglas', 'crearRegla', 'actualizarRegla', 'sembrarVehiculo', 'tablero',
-  'actualizarProgramacion', 'registrar', 'listarRegistros', 'informeFlota',
-  'pendientes', 'tableroPublico']
+  'actualizarProgramacion', 'registrar', 'listarRegistros', 'listarEvidencias',
+  'informeFlota', 'pendientes', 'tableroPublico']
 
 jest.mock('../../controllers/laboratorio.controller', () => ({
   ...Object.fromEntries(mockNombresCtrl.map(n => [n, mockEspia(`ctrl.${n}`)])),
@@ -158,6 +158,7 @@ describe('el módulo entero exige JWT', () => {
     ['post',  '/api/h360/laboratorio/registro'],
     ['patch', '/api/h360/laboratorio/tarea/5/omitir'],
     ['get',   '/api/h360/laboratorio/registros'],
+    ['get',   '/api/h360/laboratorio/registros/5/evidencias'],
     ['get',   '/api/h360/laboratorio/informes/cumplimiento'],
     ['get',   '/api/h360/laboratorio/informes/por-persona'],
     ['get',   '/api/h360/laboratorio/evidencia/7'],
@@ -301,6 +302,53 @@ describe('ver el laboratorio', () => {
 
     expect(res.status).toBe(403)
     expect(ctrl.servirEvidencia).not.toHaveBeenCalled()
+  })
+
+  // ── Qué fotos tiene un registro ─────────────────────────────────────────
+  // El eslabón del medio: sin esta ruta, `/evidencia/:id` existe y nadie sabe
+  // qué ids pedirle.
+  test('GET /registros/:id/evidencias llega a listarEvidencias con el id', async () => {
+    const res = await (await pedir())
+      .get('/api/h360/laboratorio/registros/88/evidencias')
+      .set('Authorization', `Bearer ${token('supervisora')}`)
+
+    expect(res.status).toBe(200)
+    expect(res.body.handler).toBe('ctrl.listarEvidencias')
+    expect(res.body.params.id).toBe('88')
+  })
+
+  // La ruta nueva cuelga de `/registros`, que ya existe y se monta sobre OTRO
+  // controlador. Si el orden o la forma del path se equivocaran, la lista de
+  // fotos caería en el histórico plano —que responde `{ filas, total }`— y el
+  // visor abriría vacío sin ningún error.
+  test('no la captura `/registros` ni el comodín `/evidencia/:id`', async () => {
+    const res = await (await pedir())
+      .get('/api/h360/laboratorio/registros/88/evidencias')
+      .set('Authorization', `Bearer ${token('coordinador')}`)
+
+    expect(res.body.handler).toBe('ctrl.listarEvidencias')
+    expect(inf.historial).not.toHaveBeenCalled()
+    expect(ctrl.servirEvidencia).not.toHaveBeenCalled()
+  })
+
+  // La misma lista que sirve el archivo: ser más estricto acá no protegería
+  // nada, porque quien tenga un id de evidencia ya puede pedir la foto.
+  test.each(VER)('el rol %s lista las fotos de un registro', async (rol) => {
+    const res = await (await pedir())
+      .get('/api/h360/laboratorio/registros/88/evidencias')
+      .set('Authorization', `Bearer ${token(rol)}`)
+
+    expect(res.status).toBe(200)
+    expect(res.body.handler).toBe('ctrl.listarEvidencias')
+  })
+
+  test.each(AJENOS)('el rol %s no lista las fotos de un registro', async (rol) => {
+    const res = await (await pedir())
+      .get('/api/h360/laboratorio/registros/88/evidencias')
+      .set('Authorization', `Bearer ${token(rol)}`)
+
+    expect(res.status).toBe(403)
+    expect(ctrl.listarEvidencias).not.toHaveBeenCalled()
   })
 })
 

@@ -80,8 +80,23 @@ router.get('/informes/flota', requireRol(...ROLES_FLOTA), ctrl.informeFlota)
 router.get('/pendientes', requireRol(...ROLES_VER), ctrl.pendientes)
 
 // ── Evidencia fotográfica ─────────────────────────────────────────────────
-// Se sirve por endpoint con token, como el PDF del R-34, y nunca como estático:
-// es evidencia sanitaria.
+// QUÉ fotos tiene un registro: el eslabón que faltaba. La ruta de abajo sirve
+// UNA foto por id de FILA de evidencia, y sin esta lista nadie sabía qué ids
+// pedir —la tabla del informe trae el conteo, no los ids—.
+//
+// Va con ROLES_VER, la misma lista que sirve el archivo: ser más estricto acá
+// no protegería nada, porque quien tenga un id de evidencia ya puede pedir la
+// foto.
+//
+// Declarada ANTES de `/evidencia/:id`, por lo mismo que `/informes/flota`:
+// ninguna ruta con parámetro de este router puede capturar hoy
+// `/registros/:id/evidencias` —`/registros` es exacto, `/evidencia/:id` tiene
+// un solo segmento y los demás comodines empiezan por `/vehiculos` y son
+// POST—, pero el orden es lo que mantiene eso cierto mañana.
+router.get('/registros/:id/evidencias', requireRol(...ROLES_VER), ctrl.listarEvidencias)
+
+// El binario se sirve por endpoint con token, como el PDF del R-34, y nunca
+// como estático: es evidencia sanitaria.
 router.get('/evidencia/:id', requireRol(...ROLES_VER), evid.servirEvidencia)
 
 // ── Excepciones: levantar un vehículo con código de autorización ──────────

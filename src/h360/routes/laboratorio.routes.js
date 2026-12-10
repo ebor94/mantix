@@ -97,7 +97,22 @@ router.get('/informes/cumplimiento', requireRol(...ROLES_INFORMES), inf.cumplimi
 router.get('/informes/por-persona',  requireRol(...ROLES_INFORMES), inf.porPersona)
 
 // ── Evidencia fotográfica ─────────────────────────────────────────────────
-// Se sirve por endpoint con token y nunca como estático: es evidencia sanitaria.
+// QUÉ fotos tiene un registro: el eslabón que faltaba. La ruta de abajo sirve
+// UNA foto por id de FILA de evidencia, y sin esta lista nadie sabía qué ids
+// pedir —el historial trae el conteo, no los ids—.
+//
+// Va con ROLES_VER, la misma lista que sirve el archivo: ser más estricto acá
+// no protegería nada, porque quien tenga un id de evidencia ya puede pedir la
+// foto.
+//
+// Declarada ANTES de `/evidencia/:id`. Hoy ningún comodín de este router puede
+// capturar `/registros/:id/evidencias` —`/registros` es exacto y
+// `/evidencia/:id` tiene un solo segmento—, pero el orden es lo que mantiene
+// eso cierto el día que aparezca otro comodín.
+router.get('/registros/:id/evidencias', requireRol(...ROLES_VER), ctrl.listarEvidencias)
+
+// El binario se sirve por endpoint con token y nunca como estático: es
+// evidencia sanitaria.
 // El handler es el del servicio de vehículos armado sobre `h360_lab_evidencia`
 // —lo arma el controlador al cargarse—, así que la foto del laboratorio no se
 // busca en la tabla de los vehículos.

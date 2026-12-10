@@ -32,8 +32,8 @@ const mockEspia = nombre => jest.fn((req, res) => res.status(200).json({ handler
 // no arranca con un error que no señala a esta línea.
 const mockNombresCtrl = ['listarActividades', 'crearActividad', 'actualizarActividad',
   'listarReglas', 'crearRegla', 'actualizarRegla', 'sembrarVehiculo', 'tablero',
-  'actualizarProgramacion', 'registrar', 'listarRegistros', 'informeFlota',
-  'pendientes', 'tableroPublico']
+  'actualizarProgramacion', 'registrar', 'listarRegistros', 'listarEvidencias',
+  'informeFlota', 'pendientes', 'tableroPublico']
 const mockNombresAut = ['solicitar', 'validar', 'listarAutorizaciones']
 
 jest.mock('../../controllers/desinfecciones.controller', () =>
@@ -171,6 +171,7 @@ describe('el resto del módulo exige JWT', () => {
     ['patch', '/api/h360/desinfecciones/programacion/1'],
     ['post',  '/api/h360/desinfecciones/registro'],
     ['get',   '/api/h360/desinfecciones/registros'],
+    ['get',   '/api/h360/desinfecciones/registros/5/evidencias'],
     ['get',   '/api/h360/desinfecciones/informes/flota'],
     ['get',   '/api/h360/desinfecciones/pendientes'],
     ['get',   '/api/h360/desinfecciones/evidencia/7'],
@@ -289,6 +290,56 @@ describe('compuertas de rol', () => {
     expect(res.body.handler).toBe('aut.solicitar')
     expect(res.body.params.id).toBe('42')
   })
+
+  // ── Qué fotos tiene un registro ─────────────────────────────────────────
+  // El eslabón del medio: sin esta ruta, `/evidencia/:id` existe y nadie sabe
+  // qué ids pedirle.
+  test('GET /registros/:id/evidencias llega a listarEvidencias con el id', async () => {
+    const res = await (await pedir())
+      .get('/api/h360/desinfecciones/registros/88/evidencias')
+      .set('Authorization', `Bearer ${token('supervisora')}`)
+
+    expect(res.status).toBe(200)
+    expect(res.body.handler).toBe('ctrl.listarEvidencias')
+    expect(res.body.params.id).toBe('88')
+  })
+
+  // La ruta nueva cuelga de `/registros`, que ya existe y responde
+  // `{ filas, total }`. Si el orden o la forma del path se equivocaran, la
+  // lista de fotos caería en el historial y el visor abriría vacío sin ningún
+  // error.
+  test('no la captura `/registros` ni el comodín `/evidencia/:id`', async () => {
+    const res = await (await pedir())
+      .get('/api/h360/desinfecciones/registros/88/evidencias')
+      .set('Authorization', `Bearer ${token('coordinador')}`)
+
+    expect(res.body.handler).toBe('ctrl.listarEvidencias')
+    expect(ctrl.listarRegistros).not.toHaveBeenCalled()
+    expect(evid.servirEvidencia).not.toHaveBeenCalled()
+  })
+
+  // La misma lista que sirve el archivo: ser más estricto acá no protegería
+  // nada, porque quien tenga un id de evidencia ya puede pedir la foto.
+  test.each(['asistente_tanatologo', 'asistente', 'asesor', 'supervisora',
+    'coordinador', 'contabilidad', 'admin'])(
+    'el rol %s lista las fotos de un registro', async (rol) => {
+      const res = await (await pedir())
+        .get('/api/h360/desinfecciones/registros/88/evidencias')
+        .set('Authorization', `Bearer ${token(rol)}`)
+
+      expect(res.status).toBe(200)
+      expect(res.body.handler).toBe('ctrl.listarEvidencias')
+    })
+
+  test.each(['tanatologo', 'recepcion', 'psicologia', 'tramitador'])(
+    'el rol %s no lista las fotos de un registro', async (rol) => {
+      const res = await (await pedir())
+        .get('/api/h360/desinfecciones/registros/88/evidencias')
+        .set('Authorization', `Bearer ${token(rol)}`)
+
+      expect(res.status).toBe(403)
+      expect(ctrl.listarEvidencias).not.toHaveBeenCalled()
+    })
 
   // /vehiculos/:id/sembrar no puede confundirse con las de autorización.
   test('sembrar y autorizar son rutas distintas', async () => {
