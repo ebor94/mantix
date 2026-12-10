@@ -359,3 +359,47 @@ describe('datosServicio.contratanteDe (spec 2026-12-09)', () => {
     expect(todo).not.toMatch(/MARTA|3001234567/);
   });
 });
+
+describe('datosServicio.destinosDe (spec 2026-12-10)', () => {
+  const contratos = (n) => Array.from({ length: n }, (_, i) => `C-${i + 1}`);
+  const INHUMACION = { tipo: 'Inhumación', lugar: 'JARDINES LOS OLIVOS' };
+
+  test('sin contratos no consulta el ERP', async () => {
+    await expect(datosServicio.destinosDe([null, '  '])).resolves.toEqual({ porContrato: {}, erp_error: null });
+    expect(ks.resumenServicios).not.toHaveBeenCalled();
+  });
+
+  test('quita repetidos y espacios, y pide 250 contratos en dos tandas de 200 y 50', async () => {
+    await datosServicio.destinosDe([...contratos(250), ' C-1 ', 'C-2']);
+    expect(ks.resumenServicios).toHaveBeenCalledTimes(2);
+    expect(ks.resumenServicios.mock.calls[0][0]).toEqual(contratos(200));
+    expect(ks.resumenServicios.mock.calls[1][0]).toEqual(contratos(250).slice(200));
+  });
+
+  test('devuelve destino final y ser querido de cada contrato que el ERP conoce', async () => {
+    ks.resumenServicios.mockResolvedValue({ 'C-1': ORDEN({ ser_querido: 'Rosa Díaz' }), 'C-2': ORDEN({ destino_final: null }) });
+    await expect(datosServicio.destinosDe(['C-1', 'C-2', 'C-3'])).resolves.toEqual({
+      erp_error: null,
+      porContrato: {
+        'C-1': { destino_final: INHUMACION, ser_querido: 'Rosa Díaz' },
+        'C-2': { destino_final: null, ser_querido: null }
+      }
+    });
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('[REPORTE_SALAS] erp n=3'));
+  });
+
+  test('si una tanda falla, las otras sirven y avisa con erp_error', async () => {
+    ks.resumenServicios
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ 'C-201': ORDEN() });
+    const r = await datosServicio.destinosDe(contratos(201));
+    expect(r).toEqual({ erp_error: ERP_ERROR, porContrato: { 'C-201': { destino_final: INHUMACION, ser_querido: null } } });
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('[REPORTE_SALAS]'));
+  });
+
+  test('con el ERP sin configurar avisa sin consultarlo', async () => {
+    ks.configurado.mockReturnValue(false);
+    await expect(datosServicio.destinosDe(['C-1'])).resolves.toEqual({ porContrato: {}, erp_error: ERP_ERROR });
+    expect(ks.resumenServicios).not.toHaveBeenCalled();
+  });
+});

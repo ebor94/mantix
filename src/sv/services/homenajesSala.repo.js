@@ -68,8 +68,29 @@ async function asistenciasConContrato(contrato) {
   return filas.map((f) => f.id);
 }
 
+// Servicios que ingresaron a sala en el rango, en curso o terminados, para el reporte de
+// salas de velación (spec 2026-12-10). El ingreso sale como texto: con el typeCast de
+// config/database.js un DATETIME llegaría como Date y se correría de hora al serializarse.
+// Trae a lo sumo `tope` filas; quien llama pide una de más para saber si se pasó.
+async function registradosEntre(inicio, fin, tope) {
+  return sequelize.query(
+    `SELECT h.id,
+            DATE_FORMAT(h.created_at, '%Y-%m-%d %H:%i:%s') AS ingreso,
+            s.id AS sede_id, s.nombre AS sede_nombre, sv.nombre AS sala_nombre,
+            a.contrato, a.nombre_ser_querido
+       FROM homenajes_sala h
+       LEFT JOIN asistencias a     ON a.id  = h.asistencia_id
+       LEFT JOIN salas_velacion sv ON sv.id = h.sala_id
+       LEFT JOIN sedes s           ON s.id  = sv.sede_id
+      WHERE h.created_at BETWEEN :inicio AND :fin
+      ORDER BY h.created_at DESC, h.id DESC
+      LIMIT :tope`,
+    { replacements: { inicio, fin, tope }, type: QueryTypes.SELECT }
+  );
+}
+
 function estaEnCurso(fila) {
   return !!fila && fila.estado !== ESTADO_FINALIZADO;
 }
 
-module.exports = { listarEnCurso, obtener, exequiasDe, asistenciasConContrato, estaEnCurso };
+module.exports = { listarEnCurso, obtener, exequiasDe, asistenciasConContrato, registradosEntre, estaEnCurso };

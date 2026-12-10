@@ -5,7 +5,8 @@
  * del ERP Karingsoft. Solo lee. Lo usan:
  *   - la pantalla de salas de Prenecesidad: armar (spec 2026-11-30 y 2026-12-09);
  *   - la ficha del prospecto con número de orden: deContrato (spec 2026-12-01);
- *   - atender una sala: contratanteDe (spec 2026-12-09).
+ *   - atender una sala: contratanteDe (spec 2026-12-09);
+ *   - el reporte de salas de velación: destinosDe (spec 2026-12-10).
  *
  * Si el ERP no responde, la pantalla igual sirve: erp_error lo avisa y las
  * exequias de H360 se entregan. Un error de la base propia sí sube.
@@ -36,6 +37,11 @@ const LECTURA_PROSPECTO = {
 const LECTURA_ATENDER = {
   etiqueta: '[SALA_ATENDER]',
   leer: (contratos) => karingsoft.resumenServicios(contratos, { conContratante: true })
+};
+// El reporte de salas solo necesita el destino final y el ser querido: sin contratante.
+const LECTURA_REPORTE = {
+  etiqueta: '[REPORTE_SALAS]',
+  leer: (contratos) => karingsoft.resumenServicios(contratos)
 };
 
 function textoONull(valor) {
@@ -154,4 +160,28 @@ async function contratanteDe(contrato) {
   return erp.resumen[limpio]?.contratante ?? null;
 }
 
-module.exports = { armar, deContrato, contratanteDe };
+/**
+ * Destino final y ser querido de muchas órdenes, para el reporte de salas de velación
+ * (spec 2026-12-10). El ERP admite TOPE_RESUMEN contratos por consulta: se piden en tandas,
+ * todas a la vez, cada una con el tope de tiempo de leerErp. Si una falla, las demás igual
+ * sirven y erp_error avisa.
+ */
+async function destinosDe(contratos) {
+  const unicos = [...new Set(contratos.map(textoONull).filter(Boolean))];
+  const tandas = [];
+  for (let i = 0; i < unicos.length; i += karingsoft.TOPE_RESUMEN) {
+    tandas.push(unicos.slice(i, i + karingsoft.TOPE_RESUMEN));
+  }
+  const lecturas = await Promise.all(tandas.map((t) => leerErp(t, LECTURA_REPORTE)));
+  const porContrato = {};
+  let error = null;
+  for (const l of lecturas) {
+    if (l.error) error = l.error;
+    for (const [contrato, orden] of Object.entries(l.resumen)) {
+      porContrato[contrato] = { destino_final: orden?.destino_final ?? null, ser_querido: orden?.ser_querido ?? null };
+    }
+  }
+  return { porContrato, erp_error: error };
+}
+
+module.exports = { armar, deContrato, contratanteDe, destinosDe };

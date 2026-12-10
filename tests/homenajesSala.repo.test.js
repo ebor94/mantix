@@ -80,4 +80,22 @@ describe('homenajesSala.repo', () => {
     expect(opts.replacements).toEqual({ contrato: '42662' });
     expect(opts.type).toBe('SELECT');
   });
+
+  test('registradosEntre trae los servicios del rango, en curso o terminados, con tope', async () => {
+    sequelize.query.mockResolvedValue([{ id: 3 }]);
+    await expect(repo.registradosEntre('2026-12-01 00:00:00', '2026-12-10 23:59:59', 2001)).resolves.toEqual([{ id: 3 }]);
+    const [sql, opts] = sequelize.query.mock.calls[0];
+    expect(sql).toMatch(/FROM homenajes_sala h/);
+    expect(sql).toMatch(/WHERE h\.created_at BETWEEN :inicio AND :fin/);
+    expect(sql).not.toMatch(/h\.estado/);
+    expect(sql).toMatch(/DATE_FORMAT\(h\.created_at, '%Y-%m-%d %H:%i:%s'\) AS ingreso/);
+    expect(sql).toMatch(/s\.id AS sede_id, s\.nombre AS sede_nombre, sv\.nombre AS sala_nombre/);
+    expect(sql).toMatch(/a\.contrato, a\.nombre_ser_querido/);
+    expect(sql).toMatch(/ORDER BY h\.created_at DESC, h\.id DESC/);
+    expect(sql).toMatch(/LIMIT :tope/);
+    expect(opts).toEqual({
+      replacements: { inicio: '2026-12-01 00:00:00', fin: '2026-12-10 23:59:59', tope: 2001 },
+      type: 'SELECT'
+    });
+  });
 });
