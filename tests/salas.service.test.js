@@ -569,6 +569,65 @@ describe('atender', () => {
       await salas.atender(55, ASESOR, {});
       expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/juan|3109876543/i);
     });
+
+    describe('lo escrito solo completa a la persona que la pantalla mostró', () => {
+      const mensajeDe = async (promesa) => (await promesa.then(() => null, (err) => err)).message;
+
+      test('ERP con nombre sin teléfono y cuerpo del solicitante: 409 PERSONA_CAMBIO', async () => {
+        datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: null });
+        await esperarError(
+          salas.atender(55, ASESOR, { nombre: 'MARTA GOMEZ', telefono: '3001234567', origen: 'H360' }),
+          'PERSONA_CAMBIO', 409);
+        expect(personas.buscarPorTelefono).not.toHaveBeenCalled();
+        expect(personas.crear).not.toHaveBeenCalled();
+        expect(M.sequelize.transaction).not.toHaveBeenCalled();
+      });
+
+      test('caso espejo: la pantalla mostró al ERP y ahora el ERP no lo tiene', async () => {
+        repo.obtener.mockResolvedValue(H(55, { contratante_telefono: null }));
+        datosServicio.contratanteDe.mockResolvedValue(null);
+        await esperarError(salas.atender(55, ASESOR, { telefono: '3001234567', origen: 'ERP' }), 'PERSONA_CAMBIO', 409);
+        expect(personas.crear).not.toHaveBeenCalled();
+        expect(M.sequelize.transaction).not.toHaveBeenCalled();
+      });
+
+      test('mismo origen con datos escritos completa como antes', async () => {
+        datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: null });
+        await salas.atender(55, ASESOR, { telefono: '3001234567', origen: 'ERP' });
+        expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Juan Ruiz', persona_telefono_principal: '3001234567' });
+        expect(lineaLog()).toMatch(/ origen=ERP$/);
+      });
+
+      test('sin origen (GenFlow viejo) completa como antes', async () => {
+        datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: null });
+        await salas.atender(55, ASESOR, { telefono: '3001234567' });
+        expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Juan Ruiz', persona_telefono_principal: '3001234567' });
+      });
+
+      test('origen distinto sin datos escritos atiende a quien diga el backend', async () => {
+        datosServicio.contratanteDe.mockResolvedValue(null);
+        await salas.atender(55, ASESOR, { origen: 'ERP' });
+        expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Marta Gomez', persona_telefono_principal: '3001234567' });
+        expect(lineaLog()).toMatch(/ origen=H360$/);
+      });
+
+      test('los mensajes 422 nombran el rol de quien se atiende', async () => {
+        repo.obtener.mockResolvedValue(H(55, { contratante_telefono: null }));
+        expect(await mensajeDe(salas.atender(55, ASESOR, {}))).toContain('del solicitante');
+        repo.obtener.mockResolvedValue(H(55, { contratante_nombre: null }));
+        expect(await mensajeDe(salas.atender(55, ASESOR, {}))).toContain('del solicitante');
+        datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: null });
+        expect(await mensajeDe(salas.atender(55, ASESOR, {}))).toContain('del contratante');
+      });
+
+      test('el log del 409 no lleva nombres ni teléfonos', async () => {
+        datosServicio.contratanteDe.mockResolvedValue({ nombre: 'JUAN RUIZ', telefono: null });
+        await salas.atender(55, ASESOR, { nombre: 'MARTA GOMEZ', telefono: '3001234567', origen: 'H360' }).catch(() => {});
+        const linea = logger.info.mock.calls.map((c) => c[0]).find((l) => l.includes('persona_cambio'));
+        expect(linea).toBe('[SALA_ATENDER] homenaje_sala_id=55 usr_id=7 persona_cambio pantalla=H360 actual=ERP');
+        expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/juan|marta|3001234567/i);
+      });
+    });
   });
 
   test('el log lleva solo identificadores', async () => {

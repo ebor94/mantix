@@ -78,6 +78,20 @@ describe('rutas /sv/salas', () => {
     expect(salas.atender).toHaveBeenCalledWith(55, ASESOR, { nombre: 'Ana', telefono: '3125550101' });
   });
 
+  test('POST atender deja pasar el origen que mostró la pantalla', async () => {
+    salas.atender.mockResolvedValue({ prosp_id: 905 });
+    const r = await request(app()).post('/api/sv/salas/homenajes/55/atender')
+      .send({ telefono: '3125550101', origen: 'ERP' });
+    expect(r.status).toBe(200);
+    expect(salas.atender).toHaveBeenCalledWith(55, ASESOR, { telefono: '3125550101', origen: 'ERP' });
+  });
+
+  test('POST atender rechaza un origen desconocido', async () => {
+    const r = await request(app()).post('/api/sv/salas/homenajes/55/atender').send({ origen: 'OTRO' });
+    expect(r.status).toBe(422);
+    expect(salas.atender).not.toHaveBeenCalled();
+  });
+
   test('POST visitas exige gest_resultado_id', async () => {
     const r = await request(app()).post('/api/sv/salas/homenajes/57/visitas').send({ gest_comentario: 'x' });
     expect(r.status).toBe(422);

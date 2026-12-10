@@ -236,10 +236,20 @@ async function atender(homenajeId, user, body = {}) {
     ? { nombre: delErp.nombre, telefono: delErp.telefono, origen: 'ERP' }
     : { nombre: h.contratante_nombre, telefono: h.contratante_telefono, origen: 'H360' };
 
+  // Lo escrito en pantalla solo completa a la persona que la pantalla mostró. Si el
+  // ERP contesta ahora distinto (falló al cargar la pantalla o al atender), se pide
+  // recargar en vez de pegar el teléfono de una persona al nombre de otra.
+  const trajoDatos = Boolean(String(body.nombre ?? '').trim() || String(body.telefono ?? '').trim());
+  if (trajoDatos && body.origen && body.origen !== aAtender.origen) {
+    logger.info(`[SALA_ATENDER] homenaje_sala_id=${homenajeId} usr_id=${user.usr_id} persona_cambio pantalla=${body.origen} actual=${aAtender.origen}`);
+    throw new SalaError('PERSONA_CAMBIO', 409, 'Cambió la persona a atender; vuelve a abrir la sala');
+  }
+  const rol = aAtender.origen === 'ERP' ? 'contratante' : 'solicitante';
+
   const telefono = primerTelefonoValido(aAtender.telefono) || primerTelefonoValido(body.telefono);
-  if (!telefono) throw new SalaError('TELEFONO_REQUERIDO', 422, 'Escribe un teléfono válido del contratante');
+  if (!telefono) throw new SalaError('TELEFONO_REQUERIDO', 422, `Escribe un teléfono válido del ${rol}`);
   const nombre = formatearNombre(aAtender.nombre) || formatearNombre(body.nombre);
-  if (!nombre) throw new SalaError('NOMBRE_REQUERIDO', 422, 'Escribe el nombre del contratante');
+  if (!nombre) throw new SalaError('NOMBRE_REQUERIDO', 422, `Escribe el nombre del ${rol}`);
 
   const persona = await personaPorTelefono(telefono, nombre);
   // El contrato del homenaje es el número de orden del ERP: llena el del prospecto
