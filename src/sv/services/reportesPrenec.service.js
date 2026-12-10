@@ -216,4 +216,4 @@ async function descartados(cat, filtros) {
   };
 }
 
-module.exports = { catalogo, nuevos, descartados };
+module.exports = { catalogo, nuevos, descartados, resumenGestiones };
