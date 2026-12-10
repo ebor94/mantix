@@ -138,6 +138,25 @@ describe('reporteSalas.filas', () => {
     expect(r.filas[0].destino_final).toBeNull();
   });
 
+  test('las consultas de ventas no esperan a que termine la lectura del ERP', async () => {
+    repo.registradosEntre.mockResolvedValue([SERV(5)]);
+    let terminarErp;
+    datosServicio.destinosDe.mockReturnValue(new Promise((resolve) => { terminarErp = resolve; }));
+    responder({
+      vinculos: [VINC(5, 40)],
+      deClientes: [{ sc_prosp_id: 40, id: 5, ingreso: '2026-12-03 10:00:00' }]
+    });
+    const pendiente = svc.filas(RANGO);
+    await new Promise(setImmediate);
+    expect(llamada(VENTAS)).toBeDefined();
+    expect(llamada(DE_CLIENTES)).toBeDefined();
+    terminarErp({ porContrato: { 500: { destino_final: 'Cremación', ser_querido: null } }, erp_error: null });
+    const { filas, erp_error } = await pendiente;
+    expect(erp_error).toBeNull();
+    expect(filas).toHaveLength(1);
+    expect(filas[0].destino_final).toBe('Cremación');
+  });
+
   test('vínculos y visitas se piden una vez para todos los servicios', async () => {
     repo.registradosEntre.mockResolvedValue([SERV(5), SERV(6)]);
     await svc.filas(RANGO);
@@ -192,6 +211,21 @@ describe('reporteSalas.filas: ventas de cada servicio', () => {
     });
     const { filas } = await svc.filas(RANGO);
     expect(Object.fromEntries(filas.map((f) => [f.homenaje_sala_id, f.ventas.cantidad]))).toEqual({ 5: 0, 6: 1, 7: 0, 8: 1 });
+  });
+
+  test('un servicio sin fecha de ingreso no rompe el reporte ni recibe ventas; la consulta lo excluye', async () => {
+    repo.registradosEntre.mockResolvedValue([SERV(5, { ingreso: '2026-12-03 18:00:00' })]);
+    responder({
+      vinculos: [VINC(5, 40)],
+      deClientes: [
+        { sc_prosp_id: 40, id: 5, ingreso: '2026-12-03 18:00:00' },
+        { sc_prosp_id: 40, id: 9, ingreso: null }
+      ],
+      ventas: [{ venta_prosp_id: 40, venta_fecha: '2026-12-04', venta_total: 70 }]
+    });
+    const { filas } = await svc.filas(RANGO);
+    expect(filas[0].ventas).toEqual({ cantidad: 1, total: 70 });
+    expect(llamada(DE_CLIENTES)[0]).toMatch(/h\.created_at IS NOT NULL/);
   });
 
   test('sin clientes vinculados no busca ventas ni gestiones', async () => {

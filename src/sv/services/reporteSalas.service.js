@@ -46,7 +46,8 @@ const serviciosDeClientes = (prospIds) => consultar(`
            DATE_FORMAT(h.created_at, '%Y-%m-%d %H:%i:%s') AS ingreso
       FROM sv_crm_salas_contratantes sc
       JOIN homenajes_sala h ON h.id = sc.sc_homenaje_sala_id
-     WHERE sc.sc_prosp_id IN (:prospIds)`, { prospIds });
+     WHERE sc.sc_prosp_id IN (:prospIds)
+       AND h.created_at IS NOT NULL`, { prospIds });
 
 // Ventas activas de esos clientes.
 const ventasDe = (prospIds) => consultar(`
@@ -63,6 +64,7 @@ const ventasDe = (prospIds) => consultar(`
 function repartirVentas(servicios, ventas) {
   const porCliente = new Map();
   for (const s of servicios) {
+    if (!s.ingreso) continue; // sin fecha de ingreso no puede recibir ventas
     const clave = Number(s.sc_prosp_id);
     const lista = porCliente.get(clave) || [];
     lista.push({ id: Number(s.id), ingreso: s.ingreso });
@@ -140,15 +142,15 @@ async function filas({ desde, hasta, grupos }) {
   if (!servicios.length) return { erp_error: null, filas: [] };
 
   const ids = servicios.map((s) => Number(s.id));
-  const [vinculos, visitas, erp] = await Promise.all([
-    vinculosDe(ids),
-    visitasDe(ids),
-    datosServicio.destinosDe(servicios.map((s) => s.contrato))
-  ]);
+  // El ERP puede tardar hasta su tope (10 s) y GenFlow espera 15 s: se lanza primero y corre en
+  // paralelo con las consultas a la base, para no sumar su espera a la de la segunda ronda.
+  const erpP = datosServicio.destinosDe(servicios.map((s) => s.contrato));
+  const [vinculos, visitas] = await Promise.all([vinculosDe(ids), visitasDe(ids)]);
   const prospIds = [...new Set(vinculos.map((v) => Number(v.sc_prosp_id)))];
   const [deClientes, ventas, resumen] = prospIds.length
     ? await Promise.all([serviciosDeClientes(prospIds), ventasDe(prospIds), resumenGestiones(prospIds)])
     : [[], [], new Map()];
+  const erp = await erpP;
 
   const vinculoPor = new Map(vinculos.map((v) => [Number(v.sc_homenaje_sala_id), v]));
   const visitasPor = agruparVisitas(visitas);
