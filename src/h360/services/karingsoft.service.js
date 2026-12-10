@@ -763,11 +763,12 @@ function contratosValidos(contratos) {
   return [...vistos]
 }
 
-/* El contratante de la orden, solo para la ficha del prospecto (spec
-   2026-12-01): el cotizante de salas_ordenes, con las mismas expresiones de la
-   cabecera del R-34 (CONSULTA_R34_CABECERA), que en producción ya se comprobó
-   contra el formato impreso. Como el R-34, toma la primera fila del contrato.
-   Salas no lo pide: sin esta opción la consulta es la de siempre. */
+/* El contratante de la orden: el cotizante de salas_ordenes, con las mismas
+   expresiones de la cabecera del R-34 (CONSULTA_R34_CABECERA), que en producción
+   ya se comprobó contra el formato impreso. Como el R-34, toma la primera fila
+   del contrato. Lo piden la ficha del prospecto (spec 2026-12-01) y la pantalla
+   de salas, también al atender (spec 2026-12-09). Sin la opción la consulta
+   no lo lee. */
 const CONTRATANTE_COLUMNAS = `,
        ct.contratante, ct.contratante_telefono`
 const CONTRATANTE_APPLY = `
@@ -856,7 +857,7 @@ function armarResumen(fila, conContratante = false) {
  * Cada orden trae ser_querido: el nombre del fallecido con la misma expresión
  * de la pantalla de duelo (NOMBRE_SQL), o null (spec 2026-12-09).
  *
- * Con { conContratante: true } (ficha del prospecto, spec 2026-12-01) cada
+ * Con { conContratante: true } (ficha del prospecto y salas) cada
  * orden trae además contratante: { nombre, telefono } o null.
  */
 async function resumenServicios(contratos, { conContratante = false } = {}) {

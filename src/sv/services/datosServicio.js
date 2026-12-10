@@ -3,8 +3,9 @@
  * Datos del servicio de una orden: plan, exequias, destino final y
  * observaciones. Junta las exequias de Homenajes360 (misma base) con la orden
  * del ERP Karingsoft. Solo lee. Lo usan:
- *   - la pantalla de salas de Prenecesidad: armar (spec 2026-11-30);
- *   - la ficha del prospecto con número de orden: deContrato (spec 2026-12-01).
+ *   - la pantalla de salas de Prenecesidad: armar (spec 2026-11-30 y 2026-12-09);
+ *   - la ficha del prospecto con número de orden: deContrato (spec 2026-12-01);
+ *   - atender una sala: contratanteDe (spec 2026-12-09).
  *
  * Si el ERP no responde, la pantalla igual sirve: erp_error lo avisa y las
  * exequias de H360 se entregan. Un error de la base propia sí sube.
@@ -22,14 +23,18 @@ const TIEMPO_ERP_MS = 10000;
 const TOPE = Symbol('tope');
 const TIPO_EXEQUIA = { EXEQUIA: 'Exequia', CEREMONIA: 'Ceremonia' };
 
-// Cómo lee el ERP cada pantalla. Salas pide el resumen de siempre; la ficha del
-// prospecto pide además el contratante de la orden. La etiqueta va en los logs.
+// Cómo lee el ERP cada uso. Todos piden el resumen con el contratante de la
+// orden (el cotizante); la etiqueta va en los logs.
 const LECTURA_SALAS = {
   etiqueta: '[SALA_SERVICIOS]',
-  leer: (contratos) => karingsoft.resumenServicios(contratos)
+  leer: (contratos) => karingsoft.resumenServicios(contratos, { conContratante: true })
 };
 const LECTURA_PROSPECTO = {
   etiqueta: '[PROSPECTO_ORDEN]',
+  leer: (contratos) => karingsoft.resumenServicios(contratos, { conContratante: true })
+};
+const LECTURA_ATENDER = {
+  etiqueta: '[SALA_ATENDER]',
   leer: (contratos) => karingsoft.resumenServicios(contratos, { conContratante: true })
 };
 
@@ -106,7 +111,12 @@ async function armar(homenajes) {
   for (const h of homenajes) {
     const contrato = textoONull(h.contrato);
     const orden = (contrato && erp.resumen[contrato]) || null;
-    servicios[h.id] = servicioDe(orden, exequiasPor.get(h.asistencia_id) || []);
+    servicios[h.id] = {
+      ...servicioDe(orden, exequiasPor.get(h.asistencia_id) || []),
+      // Quiénes según el ERP (spec 2026-12-09): el fallecido y el cotizante.
+      ser_querido: orden?.ser_querido ?? null,
+      contratante: orden?.contratante ?? null
+    };
   }
   return { erp_error: erp.error, servicios };
 }
@@ -131,4 +141,17 @@ async function deContrato(contrato) {
   };
 }
 
-module.exports = { armar, deContrato };
+/**
+ * El contratante de la orden en el ERP (el cotizante), para atender una sala
+ * (spec 2026-12-09). Devuelve { nombre, telefono } o null. Nunca lanza: si el
+ * ERP no está configurado, falla o pasa el tope, devuelve null y leerErp deja
+ * el motivo en el log. Sin contrato no consulta el ERP.
+ */
+async function contratanteDe(contrato) {
+  const limpio = textoONull(contrato);
+  if (!limpio) return null;
+  const erp = await leerErp([limpio], LECTURA_ATENDER);
+  return erp.resumen[limpio]?.contratante ?? null;
+}
+
+module.exports = { armar, deContrato, contratanteDe };
