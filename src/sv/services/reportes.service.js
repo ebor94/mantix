@@ -223,4 +223,69 @@ async function reporteEquipo({ grupoId, desde = null, hasta = null, fecha = null
   return { desde: dDesde, hasta: dHasta, registra_ventas: registraVentas, asesores: filas };
 }
 
-module.exports = { dashboardArea, reporteAsesor, reporteEquipo };
+// Gestiones de un asesor para el panel del supervisor (spec 2026-12-10). La condición es la del
+// conteo de reporteEquipo: el total coincide con el número de la fila. En SQL directo, como
+// contarGestiones: en un `where`, Sequelize correría las horas según la zona del servidor.
+const CONDICION_GESTIONES_ASESOR = 'g.gest_asesor_id = :asesorId AND g.gest_fecha_hora BETWEEN :inicio AND :fin';
+
+const nombreDe = (nombre, apellido) => [nombre, apellido].filter(Boolean).join(' ').trim();
+
+// Una fila con la forma que ya pinta HistorialItem, más el cliente.
+function gestionDeFila(x) {
+  return {
+    gest_id:               Number(x.gest_id),
+    gest_fecha_hora:       x.gest_fecha_hora,
+    gest_canal:            x.gest_canal,
+    gest_comentario:       x.gest_comentario,
+    gest_duracion_seg:     x.gest_duracion_seg,
+    gest_prox_fecha:       x.gest_prox_fecha,
+    gest_prox_hora:        x.gest_prox_hora,
+    gest_motivo_no_compra: x.gest_motivo_no_compra,
+    resultado: x.resultado_nombre
+      ? { resultado_nombre: x.resultado_nombre, resultado_es_positivo: Boolean(Number(x.resultado_es_positivo)) }
+      : null,
+    estadoNuevo: x.estado_nombre ? { estado_nombre: x.estado_nombre, estado_color_hex: x.estado_color_hex } : null,
+    firma: x.gf_nombre ? { gf_nombre: x.gf_nombre } : null,
+    cliente: {
+      prosp_id:    Number(x.gest_prosp_id),
+      nombre:      nombreDe(x.persona_nombre, x.persona_apellido) || null,
+      telefono:    x.persona_telefono_principal || null,
+      area_codigo: x.area_codigo || null
+    }
+  };
+}
+
+/** Gestiones de un asesor en un rango, de la más reciente a la más antigua, por páginas. */
+async function gestionesDeAsesor(asesorId, { desde, hasta, page = 1, limit = 20 }) {
+  const replacements = {
+    asesorId, inicio: `${desde} 00:00:00`, fin: `${hasta} 23:59:59`, limit, offset: (page - 1) * limit
+  };
+  const [{ total }] = await sequelize.query(`
+    SELECT COUNT(*) AS total
+      FROM sv_crm_gestiones g
+     WHERE ${CONDICION_GESTIONES_ASESOR}`, { replacements, type: QueryTypes.SELECT });
+  const n = Number(total);
+  // La próxima cita sale como texto: un Date se correría un día al serializarse.
+  const filas = n === 0 ? [] : await sequelize.query(`
+    SELECT g.gest_id, g.gest_prosp_id, g.gest_fecha_hora, g.gest_canal, g.gest_comentario,
+           g.gest_duracion_seg, DATE_FORMAT(g.gest_prox_fecha, '%Y-%m-%d') AS gest_prox_fecha,
+           g.gest_prox_hora, g.gest_motivo_no_compra,
+           r.resultado_nombre, r.resultado_es_positivo,
+           e.estado_nombre, e.estado_color_hex,
+           f.gf_nombre,
+           pe.persona_nombre, pe.persona_apellido, pe.persona_telefono_principal,
+           a.area_codigo
+      FROM sv_crm_gestiones g
+      LEFT JOIN sv_cfg_resultados_gestion r ON r.resultado_id = g.gest_resultado_id
+      LEFT JOIN sv_cfg_estados_gestion e    ON e.estado_id = g.gest_estado_nuevo_id
+      LEFT JOIN sv_crm_gestiones_firmas f   ON f.gf_gest_id = g.gest_id
+      LEFT JOIN sv_crm_prospectos p         ON p.prosp_id = g.gest_prosp_id
+      LEFT JOIN sv_crm_personas pe          ON pe.persona_id = p.prosp_persona_id
+      LEFT JOIN sv_cfg_areas_negocio a      ON a.area_id = p.prosp_area_id
+     WHERE ${CONDICION_GESTIONES_ASESOR}
+     ORDER BY g.gest_fecha_hora DESC, g.gest_id DESC
+     LIMIT :limit OFFSET :offset`, { replacements, type: QueryTypes.SELECT });
+  return { desde, hasta, total: n, page, limit, hasMore: page * limit < n, items: filas.map(gestionDeFila) };
+}
+
+module.exports = { dashboardArea, reporteAsesor, reporteEquipo, gestionesDeAsesor };
