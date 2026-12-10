@@ -128,6 +128,15 @@ describe('plantilla', () => {
     M.SvProducto.findAll.mockResolvedValue([]);
     expect(await error(svc.plantilla({ user: SUPERVISOR, ...P }))).toMatchObject({ code: 'VALIDATION_ERROR' });
   });
+
+  test('CYM y Póliza integral van después de «Total meta»', async () => {
+    M.SvProducto.findAll.mockResolvedValue(['Osarios', 'CYM', 'Póliza integral', 'Bóvedas'].map((c) => ({ prod_categoria: c })));
+    presupuestoPorLlamada([[7, 'CYM', 40], [7, 'Osarios', 100]]);
+    const ws = (await leerLibro((await svc.plantilla({ user: SUPERVISOR, ...P })).buffer)).getWorksheet('Presupuesto');
+    expect(ws.getRow(3).values.slice(1)).toEqual(['ID', 'Usuario de red', 'Asesor', 'Osarios', 'Bóvedas', 'Total meta', 'CYM', 'Póliza integral']);
+    expect(ws.getCell('C4').value).toBe('Ana X');
+    expect([ws.getCell('D4').value, ws.getCell('F4').value.result, ws.getCell('G4').value]).toEqual([100, 100, 40]);
+  });
 });
 
 describe('revisar', () => {

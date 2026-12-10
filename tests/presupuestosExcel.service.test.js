@@ -48,8 +48,7 @@ describe('escribir', () => {
     const ws = wb.getWorksheet('Presupuesto');
     expect(ws.getCell('A1').value).toBe('Presupuesto');
     expect(ws.getCell('A1').font.bold).toBe(true);
-    expect(ws.getCell('A2').value).toBe('Cambia solo los valores. No agregues filas ni columnas.');
-    expect(ws.getRow(3).values.slice(1)).toEqual(['ID', 'Usuario de red', 'Asesor', 'Osarios', 'Bóvedas', 'Total']);
+    expect(ws.getRow(3).values.slice(1)).toEqual(['ID', 'Usuario de red', 'Asesor', 'Osarios', 'Bóvedas', 'Total meta']);
     expect(ws.getCell('A3').font.bold).toBe(true);
     expect(ws.getRow(4).values.slice(1, 4)).toEqual([7, 'aperez', 'Ana Pérez']);
     expect(ws.getCell('D4').value).toBe(14000000);
@@ -66,6 +65,35 @@ describe('escribir', () => {
   test('el nombre del archivo: área en minúscula y sin tildes', () => {
     expect(x.nombreArchivo({ areaNombre: 'Prenecesidad', anio: 2026, mes: 3 })).toBe('presupuesto-prenecesidad-2026-03.xlsx');
     expect(x.nombreArchivo({ areaNombre: 'Previsión Empresarial', anio: 2026, mes: 12 })).toBe('presupuesto-prevision-empresarial-2026-12.xlsx');
+  });
+
+  test('las categorías fuera de la meta van después de «Total meta», que no las suma', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await x.escribir({
+      titulo: 'Presupuesto', ...CTX,
+      categorias: ['Osarios', 'CYM', 'Bóvedas', 'Póliza integral'], fueraMeta: ['CYM', 'Póliza integral'],
+      filas: [{ usr_id: 7, usuario_red: 'aperez', nombre: 'Ana Pérez', valores: { Osarios: 100, CYM: 40, 'Bóvedas': 20, 'Póliza integral': 5 } }]
+    }));
+    const ws = wb.getWorksheet('Presupuesto');
+    expect(ws.getRow(3).values.slice(1)).toEqual(['ID', 'Usuario de red', 'Asesor', 'Osarios', 'Bóvedas', 'Total meta', 'CYM', 'Póliza integral']);
+    expect(['D4', 'E4', 'G4', 'H4'].map((c) => ws.getCell(c).value)).toEqual([100, 20, 40, 5]);
+    expect(ws.getCell('F4').value.formula).toBe('SUM(D4:E4)');
+    expect(ws.getCell('F4').value.result).toBe(120);
+    expect(ws.getCell('H4').numFmt).toBe('#,##0');
+    expect(ws.getColumn(8).width).toBe(18);
+    expect(ws.getCell('A2').value).toBe('Cambia solo los valores. No agregues filas ni columnas. Las columnas después de «Total meta» no suman a la meta.');
+  });
+
+  test('sin categorías que sumen, «Total meta» vale 0 y no lleva fórmula', async () => {
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(await x.escribir({
+      titulo: 'Presupuesto', ...CTX, categorias: ['CYM'], fueraMeta: ['CYM'],
+      filas: [{ usr_id: 7, usuario_red: '', nombre: 'Ana Pérez', valores: { CYM: 40 } }]
+    }));
+    const ws = wb.getWorksheet('Presupuesto');
+    expect(ws.getRow(3).values.slice(1)).toEqual(['ID', 'Usuario de red', 'Asesor', 'Total meta', 'CYM']);
+    expect(ws.getCell('D4').value).toBe(0);
+    expect(ws.getCell('E4').value).toBe(40);
   });
 });
 
@@ -125,6 +153,23 @@ describe('leer', () => {
     });
     const f = (await leer(buf)).filas[0];
     expect(f.valores).toEqual({ Osarios: 500, 'Bóvedas': 14000000 });
+  });
+
+  test('lee una plantilla con «Total meta» en el medio y las categorías fuera de la meta al final', async () => {
+    const categorias = ['Osarios', 'CYM', 'Bóvedas'];
+    const buf = await x.escribir({
+      titulo: 'Presupuesto', ...CTX, categorias, fueraMeta: ['CYM'],
+      filas: [{ usr_id: 7, usuario_red: 'aperez', nombre: 'Ana Pérez', valores: { Osarios: 100, CYM: 40, 'Bóvedas': 20 } }]
+    });
+    const r = await leer(buf, { categorias });
+    expect(r.errores).toEqual([]);
+    expect(r.filas).toEqual([{ usr_id: 7, nombre: 'Ana Pérez', valores: { Osarios: 100, CYM: 40, 'Bóvedas': 20 } }]);
+  });
+
+  test('sigue leyendo una plantilla vieja, con «Total» al final', async () => {
+    const r = await leer(await modificado((ws) => { ws.getCell('F3').value = 'Total'; }));
+    expect(r.errores).toEqual([]);
+    expect(r.filas).toHaveLength(2);
   });
 
 

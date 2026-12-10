@@ -39,19 +39,28 @@ function letra(n) {
   return s;
 }
 
+const AVISO = 'Cambia solo los valores. No agregues filas ni columnas.';
+const AVISO_FUERA_DE_META = 'Las columnas después de «Total meta» no suman a la meta.';
+const TOTAL_META = 'Total meta';
+
 /**
  * filas: [{ usr_id, usuario_red, nombre, valores: { <categoría>: número } }]
+ * fueraMeta: categorías que no suman a la meta; van después de «Total meta», que no las suma.
  */
-async function escribir({ titulo, areaId, anio, mes, categorias, filas }) {
+async function escribir({ titulo, areaId, anio, mes, categorias, fueraMeta = [], filas }) {
+  const fuera = new Set(fueraMeta);
+  const enMeta = categorias.filter((c) => !fuera.has(c));
+  const aparte = categorias.filter((c) => fuera.has(c));
+  const colTotal = COLUMNAS_FIJAS + enMeta.length + 1;
+  const ultima = colTotal + aparte.length;
+
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(HOJA, { views: [{ state: 'frozen', xSplit: 2, ySplit: FILA_ENCABEZADO, topLeftCell: `C${PRIMERA_FILA}` }] });
-  const ultima = COLUMNAS_FIJAS + categorias.length; // última columna de categoría
-  const colTotal = ultima + 1;
 
   ws.getCell('A1').value = titulo;
   ws.getCell('A1').font = { bold: true, size: 14 };
-  ws.getCell('A2').value = 'Cambia solo los valores. No agregues filas ni columnas.';
-  const encabezados = ['ID', 'Usuario de red', 'Asesor', ...categorias, 'Total'];
+  ws.getCell('A2').value = aparte.length ? `${AVISO} ${AVISO_FUERA_DE_META}` : AVISO;
+  const encabezados = ['ID', 'Usuario de red', 'Asesor', ...enMeta, TOTAL_META, ...aparte];
   encabezados.forEach((t, i) => {
     const c = ws.getCell(FILA_ENCABEZADO, i + 1);
     c.value = t;
@@ -60,23 +69,26 @@ async function escribir({ titulo, areaId, anio, mes, categorias, filas }) {
   ws.getColumn(1).width = 8;
   ws.getColumn(2).width = 20;
   ws.getColumn(3).width = 32;
-  for (let c = COLUMNAS_FIJAS + 1; c <= colTotal; c++) ws.getColumn(c).width = 18;
+  for (let c = COLUMNAS_FIJAS + 1; c <= ultima; c++) ws.getColumn(c).width = 18;
 
   filas.forEach((f, i) => {
     const r = PRIMERA_FILA + i;
     ws.getCell(r, 1).value = f.usr_id;
     ws.getCell(r, 2).value = f.usuario_red || '';
     ws.getCell(r, 3).value = f.nombre;
-    let suma = 0;
-    categorias.forEach((cat, j) => {
+    const valor = (cat, col) => {
       const v = Number(f.valores?.[cat]) || 0;
-      suma += v;
-      const c = ws.getCell(r, COLUMNAS_FIJAS + 1 + j);
+      const c = ws.getCell(r, col);
       c.value = v;
       c.numFmt = '#,##0';
-    });
+      return v;
+    };
+    const suma = enMeta.reduce((s, cat, j) => s + valor(cat, COLUMNAS_FIJAS + 1 + j), 0);
+    aparte.forEach((cat, k) => valor(cat, colTotal + 1 + k));
     const t = ws.getCell(r, colTotal);
-    t.value = { formula: `SUM(${letra(COLUMNAS_FIJAS + 1)}${r}:${letra(ultima)}${r})`, result: suma };
+    t.value = enMeta.length
+      ? { formula: `SUM(${letra(COLUMNAS_FIJAS + 1)}${r}:${letra(colTotal - 1)}${r})`, result: suma }
+      : 0;
     t.numFmt = '#,##0';
   });
 
@@ -210,7 +222,7 @@ function validarMarca(d, { areaId, anio, mes }) {
 // Columna de cada categoría, por su encabezado.
 function columnasDe(encabezado, categorias) {
   const porNombre = new Map();
-  const esperado = (t) => ['id', 'usuario de red', 'asesor', 'total'].includes(String(t).trim().toLowerCase());
+  const esperado = (t) => ['id', 'usuario de red', 'asesor', 'total', 'total meta'].includes(String(t).trim().toLowerCase());
   const hasta = COLUMNAS_FIJAS + categorias.length + 1;
   for (let c = COLUMNAS_FIJAS + 1; c <= hasta; c++) {
     const t = String(encabezado.get(c)?.v ?? '').trim();

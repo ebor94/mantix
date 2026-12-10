@@ -244,7 +244,8 @@ async function plantilla({ user, areaId, anio, mes }) {
     valores: Object.fromEntries(categorias.map((c) => [c, valorDe(a.usr_id, c)]))
   }));
   const buffer = await excel.escribir({
-    titulo: `Presupuesto ${areaNombre} — ${excel.nombreMes(mes)} ${anio}`, areaId, anio, mes, categorias, filas
+    titulo: `Presupuesto ${areaNombre} — ${excel.nombreMes(mes)} ${anio}`, areaId, anio, mes,
+    categorias, fueraMeta: categorias.filter((c) => !sumaALaMeta(c)), filas
   });
   return { buffer, nombre: excel.nombreArchivo({ areaNombre, anio, mes }) };
 }
