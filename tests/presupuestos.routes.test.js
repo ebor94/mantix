@@ -46,7 +46,7 @@ describe('GET /presupuestos', () => {
     const r = await pedir(quien('ADMIN_AREA'), { area_id: '1', anio: '2026', mes: '11' });
     expect(r.status).toBe(200);
     expect(r.body.success).toBe(true);
-    expect(Object.keys(r.body.data)).toEqual(['area_id', 'anio', 'mes', 'puede_cargar', 'categorias', 'grupos', 'asesores', 'total', 'actualizado']);
+    expect(Object.keys(r.body.data)).toEqual(['area_id', 'anio', 'mes', 'puede_cargar', 'categorias', 'categorias_fuera_meta', 'grupos', 'asesores', 'total', 'actualizado']);
     expect(r.body.data).toMatchObject({ area_id: 1, anio: 2026, mes: 11, categorias: ['Osarios'] });
   });
 

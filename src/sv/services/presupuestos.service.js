@@ -14,6 +14,7 @@ const { areaIdsAccesibles, grupoIdsAccesibles } = require('../utils/acceso');
 const { adUsuariosPorIdentidad } = require('./usuariosAd.service');
 const excel = require('./presupuestosExcel.service');
 const { MAX_FILAS, VALOR_MAXIMO } = require('../validations/presupuestos.validation');
+const { sumaALaMeta } = require('../utils/categoriasMeta');
 
 const GRUPO_PAP_ID = 3;
 const ROLES_POR_GRUPO = [ROLES.SUPERVISOR, ROLES.COORDINADOR_PREVISION];
@@ -165,17 +166,23 @@ async function consultar({ user, areaId, anio, mes }) {
   const categorias = [...catalogo, ...[...fuera].sort((a, b) => a.localeCompare(b, 'es'))];
 
   const vacio = () => ({ presupuesto: 0, realizado: 0 });
-  const total = { presupuesto: 0, realizado: 0, categorias: Object.fromEntries(categorias.map((c) => [c, vacio()])) };
+  const sumar = (destino, p, r) => { destino.presupuesto += p; destino.realizado += r; };
+  const total = { presupuesto: 0, realizado: 0, fuera_meta: vacio(), categorias: Object.fromEntries(categorias.map((c) => [c, vacio()])) };
   const asesores = usuarios.map((u) => {
-    const a = { usr_id: u.usr_id, nombre: nombreDe(u), grupo_id: u.usr_grupo_id ?? null, activo: !!u.usr_activo, categorias: {}, presupuesto: 0, realizado: 0 };
+    const a = {
+      usr_id: u.usr_id, nombre: nombreDe(u), grupo_id: u.usr_grupo_id ?? null, activo: !!u.usr_activo,
+      categorias: {}, presupuesto: 0, realizado: 0, fuera_meta: vacio()
+    };
     for (const c of categorias) {
       const p = presupuesto.get(llave(u.usr_id, c)) || 0;
       const r = realizado.get(llave(u.usr_id, c)) || 0;
       a.categorias[c] = { presupuesto: p, realizado: r };
-      a.presupuesto += p; a.realizado += r;
-      total.categorias[c].presupuesto += p; total.categorias[c].realizado += r;
+      // Lo que no suma a la meta (CYM, Póliza integral) va aparte, no en el total del asesor.
+      sumar(sumaALaMeta(c) ? a : a.fuera_meta, p, r);
+      sumar(total.categorias[c], p, r);
     }
-    total.presupuesto += a.presupuesto; total.realizado += a.realizado;
+    sumar(total, a.presupuesto, a.realizado);
+    sumar(total.fuera_meta, a.fuera_meta.presupuesto, a.fuera_meta.realizado);
     return a;
   });
 
@@ -186,6 +193,7 @@ async function consultar({ user, areaId, anio, mes }) {
     area_id: areaId, anio, mes,
     puede_cargar: await puedeCargarAhora(user, areaId),
     categorias,
+    categorias_fuera_meta: categorias.filter((c) => !sumaALaMeta(c)),
     grupos: [...grupos].sort(([a], [b]) => a - b).map(([grupo_id, nombre]) => ({ grupo_id, nombre })),
     asesores,
     total,

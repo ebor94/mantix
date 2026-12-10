@@ -157,16 +157,16 @@ describe('consultar', () => {
       {
         usr_id: 7, nombre: 'Ana Pérez', grupo_id: 1, activo: true,
         categorias: { Osarios: { presupuesto: 1000, realizado: 1200 }, Bóvedas: { presupuesto: 500, realizado: 0 } },
-        presupuesto: 1500, realizado: 1200
+        presupuesto: 1500, realizado: 1200, fuera_meta: { presupuesto: 0, realizado: 0 }
       },
       {
         usr_id: 8, nombre: 'Beto Ruiz', grupo_id: 1, activo: true,
         categorias: { Osarios: { presupuesto: 2000, realizado: 0 }, Bóvedas: { presupuesto: 0, realizado: 300 } },
-        presupuesto: 2000, realizado: 300
+        presupuesto: 2000, realizado: 300, fuera_meta: { presupuesto: 0, realizado: 0 }
       }
     ]);
     expect(r.total).toEqual({
-      presupuesto: 3500, realizado: 1500,
+      presupuesto: 3500, realizado: 1500, fuera_meta: { presupuesto: 0, realizado: 0 },
       categorias: { Osarios: { presupuesto: 3000, realizado: 1200 }, Bóvedas: { presupuesto: 500, realizado: 300 } }
     });
     expect(r.grupos).toEqual([{ grupo_id: 1, nombre: 'Prenec A' }]);
@@ -214,6 +214,49 @@ describe('consultar', () => {
       expect(where.usr_area_id).toBeUndefined();
       expect(where[Op.or][1]).toEqual({ usr_id: { [Op.in]: [12] } });
     }
+  });
+
+  test('CYM y Póliza integral no suman a la meta: van en fuera_meta', async () => {
+    datos({
+      cats: ['Mausoleos', 'CYM', 'Póliza integral'],
+      pres: [[7, 'Mausoleos', 1000], [7, 'CYM', 300], [7, 'Póliza integral', 200], [8, 'CYM', 50]],
+      real: [[7, 'Mausoleos', 900], [7, 'CYM', 400], [8, 'Póliza integral', 70]]
+    });
+    const r = await consultar();
+    expect(r.categorias).toEqual(['Mausoleos', 'CYM', 'Póliza integral']);
+    expect(r.categorias_fuera_meta).toEqual(['CYM', 'Póliza integral']);
+    expect(r.asesores[0]).toMatchObject({
+      presupuesto: 1000, realizado: 900, fuera_meta: { presupuesto: 500, realizado: 400 },
+      categorias: {
+        Mausoleos: { presupuesto: 1000, realizado: 900 },
+        CYM: { presupuesto: 300, realizado: 400 },
+        'Póliza integral': { presupuesto: 200, realizado: 0 }
+      }
+    });
+    expect(r.asesores[1]).toMatchObject({ presupuesto: 0, realizado: 0, fuera_meta: { presupuesto: 50, realizado: 70 } });
+    expect(r.total).toEqual({
+      presupuesto: 1000, realizado: 900, fuera_meta: { presupuesto: 550, realizado: 470 },
+      categorias: {
+        Mausoleos: { presupuesto: 1000, realizado: 900 },
+        CYM: { presupuesto: 350, realizado: 400 },
+        'Póliza integral': { presupuesto: 200, realizado: 70 }
+      }
+    });
+  });
+
+  test('una categoría fuera del catálogo con datos también sigue la regla', async () => {
+    datos({ cats: ['Mausoleos'], real: [[7, 'POLIZA INTEGRAL', 600], [7, 'Mausoleos', 100]] });
+    const r = await consultar();
+    expect(r.categorias).toEqual(['Mausoleos', 'POLIZA INTEGRAL']);
+    expect(r.categorias_fuera_meta).toEqual(['POLIZA INTEGRAL']);
+    expect(r.asesores[0]).toMatchObject({ presupuesto: 0, realizado: 100, fuera_meta: { presupuesto: 0, realizado: 600 } });
+  });
+
+  test('sin categorías fuera de la meta, la lista va vacía y fuera_meta en cero', async () => {
+    const r = await consultar();
+    expect(r.categorias_fuera_meta).toEqual([]);
+    expect(r.total.fuera_meta).toEqual({ presupuesto: 0, realizado: 0 });
+    expect(r.asesores[0].fuera_meta).toEqual({ presupuesto: 0, realizado: 0 });
   });
 
   describe('el SQL de lo realizado', () => {
