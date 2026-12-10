@@ -1,3 +1,18 @@
+-- ╔═════════════════════════════════════════════════════════════════════════╗
+-- ║  SUPERSEDIDO. Lo reemplaza h360_laboratorio_actividades_20261209.sql.    ║
+-- ║                                                                         ║
+-- ║  NO HACE FALTA VOLVER A CORRERLO, y antes del guard de abajo volver a    ║
+-- ║  correrlo HACÍA DAÑO: sus INSERT IGNORE llavean sobre el nombre de la    ║
+-- ║  actividad, y el script de diciembre renombró las tres «Desinfección de  ║
+-- ║  laboratorio y cuarto de residuos — …» a «… y cuarto frío / profunda /   ║
+-- ║  intensiva». Con los nombres viejos ya inexistentes, el IGNORE no        ║
+-- ║  ignoraba nada: las recreaba como actividades nuevas, duplicando en el   ║
+-- ║  tablero lo que ya estaba y sin exigencia de foto. Pasó el 2026-12-09.   ║
+-- ║                                                                         ║
+-- ║  El guard de abajo lo vuelve inofensivo: si la hoja de diciembre está    ║
+-- ║  aplicada, los INSERT no insertan nada.                                  ║
+-- ╚═════════════════════════════════════════════════════════════════════════╝
+
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Laboratorio — lista de actividades confirmada por el área (2026-11-27)
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -25,6 +40,12 @@ SET NAMES utf8mb4;
 -- para que el script no siembre en el laboratorio equivocado si mañana hay dos.
 SET @lab := (SELECT id FROM h360_lab ORDER BY id LIMIT 1);
 
+-- Guard: 1 si la hoja del 2026-12-09 ya está aplicada. Los INSERT de abajo
+-- quedan en nada cuando vale 1, para que correr este script de nuevo no
+-- recree con los nombres viejos lo que diciembre renombró.
+SET @ya_diciembre := (SELECT COUNT(*) FROM h360_lab_actividad
+                       WHERE nombre IN ('Desinfección profunda', 'Desinfección intensiva'));
+
 -- ── 1. Las 5 actividades nuevas ────────────────────────────────────────────
 --
 -- «Desinfección de laboratorio y cuarto de residuos» aparece TRES veces en la
@@ -34,12 +55,14 @@ SET @lab := (SELECT id FROM h360_lab ORDER BY id LIMIT 1);
 -- la cadencia en el nombre, que es lo que decidió el usuario. El costo
 -- conocido: si mañana cambia una frecuencia, el nombre queda mintiendo hasta
 -- que alguien lo renombre.
-INSERT IGNORE INTO h360_lab_actividad (nombre, bloque) VALUES
-  ('Desinfección de laboratorio y cuarto de residuos — diaria',    'LABORATORIO'),
-  ('Desinfección de laboratorio y cuarto de residuos — semanal',   'LABORATORIO'),
-  ('Desinfección de laboratorio y cuarto de residuos — quincenal', 'LABORATORIO'),
-  ('Lavado de tanque del laboratorio',                             'LABORATORIO'),
-  ('Limpieza de mesón, aplicación de detergente T-gras',           'TRAMPA_GRASA');
+INSERT IGNORE INTO h360_lab_actividad (nombre, bloque)
+SELECT v.nombre, v.bloque FROM (
+            SELECT 'Desinfección de laboratorio y cuarto de residuos — diaria'    AS nombre, 'LABORATORIO'  AS bloque
+  UNION ALL SELECT 'Desinfección de laboratorio y cuarto de residuos — semanal',     'LABORATORIO'
+  UNION ALL SELECT 'Desinfección de laboratorio y cuarto de residuos — quincenal',   'LABORATORIO'
+  UNION ALL SELECT 'Lavado de tanque del laboratorio',                               'LABORATORIO'
+  UNION ALL SELECT 'Limpieza de mesón, aplicación de detergente T-gras',             'TRAMPA_GRASA'
+) v WHERE @ya_diciembre = 0;
 
 -- ── 2. Sus reglas ──────────────────────────────────────────────────────────
 --
@@ -60,7 +83,8 @@ SELECT @lab, a.id, v.frecuencia, v.dia_semana, v.cada_dias, 'CUALQUIERA', 'CONFI
     UNION ALL SELECT 'Desinfección de laboratorio y cuarto de residuos — quincenal', 'CADA_N_DIAS', NULL, 15
     UNION ALL SELECT 'Lavado de tanque del laboratorio',                             'SEMANAL',     6,    NULL
     UNION ALL SELECT 'Limpieza de mesón, aplicación de detergente T-gras',           'DIARIA',      NULL, NULL
-  ) v ON v.nombre = a.nombre;
+  ) v ON v.nombre = a.nombre
+ WHERE @ya_diciembre = 0;
 
 -- ── 3. Las dos que salen de la lista ───────────────────────────────────────
 --
