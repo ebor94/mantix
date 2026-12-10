@@ -227,6 +227,17 @@ const reportes = {
     asesor_id: Joi.number().integer().min(1),
     page:      Joi.number().integer().min(1).default(1),
     limit:     Joi.number().integer().min(1).max(100).default(50)
+  }),
+  // Salas de velación (spec 2026-12-10). El rango se completa y se revisa en el controlador.
+  prenecSalas: Joi.object({
+    desde: diaISO,
+    hasta: diaISO
+  }),
+  // Excel de lo que se ve en pantalla: los ids de las filas en el orden de la pantalla.
+  prenecSalasExcel: Joi.object({
+    desde: diaISO.required(),
+    hasta: diaISO.required(),
+    ids:   Joi.array().items(Joi.number().integer().min(1)).min(1).max(2000).unique().required()
   })
 };
 

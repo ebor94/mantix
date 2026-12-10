@@ -13,4 +13,8 @@ router.get('/asesor/:id', validate(v.reportes.asesor, 'query'),    ctrl.asesor);
 router.get('/prenec/nuevos',      validate(v.reportes.prenecNuevos, 'query'),      prenec.nuevos);
 router.get('/prenec/descartados', validate(v.reportes.prenecDescartados, 'query'), prenec.descartados);
 
+// Salas de velación (spec 2026-12-10)
+router.get('/prenec/salas',        validate(v.reportes.prenecSalas, 'query'),     prenec.salas);
+router.post('/prenec/salas/excel', validate(v.reportes.prenecSalasExcel, 'body'), prenec.salasExcel);
+
 module.exports = router;

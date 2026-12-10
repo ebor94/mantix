@@ -2,8 +2,12 @@
  * sv/controllers/reportesPrenec.controller.js — reportes de Prenecesidad (spec 2026-12-09).
  * Los ven los jefes (ROLES_SUPERVISORES) con acceso al área. Quien se limita por grupo
  * (Supervisor, Coordinador, Jefe PAP) ve solo sus grupos; los demás, toda el área. Solo lee.
+ * Salas de velación (spec 2026-12-10) muestra todos los servicios a todos: los grupos solo
+ * deciden quién ve el historial de cada cliente. Su rango llega hasta 92 días.
  */
 const reportesPrenec = require('../services/reportesPrenec.service');
+const reporteSalas = require('../services/reporteSalas.service');
+const reporteSalasExcel = require('../services/reporteSalasExcel.service');
 const { ok, fail } = require('../utils/response');
 const { ERROR_CODES, ROLES_SUPERVISORES } = require('../config/constants');
 const { areaIdsAccesibles, grupoIdsAccesibles } = require('../utils/acceso');
@@ -11,7 +15,14 @@ const { hoyBogotaISO } = require('../utils/fechas');
 const logger = require('../../utils/logger');
 
 const MAX_DIAS = 366;
+const MAX_DIAS_SALAS = 92;
 const DIA_MS = 86400000;
+const RANGO_SALAS = {
+  maxDias: MAX_DIAS_SALAS,
+  mensajeRango: `En Salas de velación el rango no puede pasar de ${MAX_DIAS_SALAS} días`
+};
+const DEMASIADOS = `Hay más de ${reporteSalas.TOPE_FILAS} servicios en el rango; acórtalo`;
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const prohibido = (res, mensaje) => fail(res, 403, ERROR_CODES.FORBIDDEN, mensaje);
 const invalido = (res, mensaje) => fail(res, 422, ERROR_CODES.VALIDATION_ERROR, mensaje);
@@ -21,22 +32,26 @@ const diasDelRango = (desde, hasta) => Math.round((Date.parse(hasta) - Date.pars
 
 /**
  * Revisa el permiso y el rango. Devuelve { cat, grupos, desde, hasta }, o null si ya respondió.
- * grupos: null = toda el área.
+ * grupos: null = toda el área. fuente: de dónde salen las fechas (query o, en el Excel, body).
  */
-async function preparar(req, res) {
+async function preparar(req, res, {
+  fuente = req.query,
+  maxDias = MAX_DIAS,
+  mensajeRango = `El rango no puede pasar de ${MAX_DIAS} días`
+} = {}) {
   if (!ROLES_SUPERVISORES.includes(req.user.rol?.rol_codigo)) {
     prohibido(res, 'Solo jefes y supervisores ven los reportes');
     return null;
   }
   // Cada fecha por omisión es hoy en Colombia; la que falte toma el valor de la otra.
-  const desde = req.query.desde || req.query.hasta || hoyBogotaISO();
-  const hasta = req.query.hasta || req.query.desde || hoyBogotaISO();
+  const desde = fuente.desde || fuente.hasta || hoyBogotaISO();
+  const hasta = fuente.hasta || fuente.desde || hoyBogotaISO();
   if (desde > hasta) {
     invalido(res, 'La fecha Desde no puede ser mayor que Hasta');
     return null;
   }
-  if (diasDelRango(desde, hasta) > MAX_DIAS) {
-    invalido(res, 'El rango no puede pasar de 366 días');
+  if (diasDelRango(desde, hasta) > maxDias) {
+    invalido(res, mensajeRango);
     return null;
   }
   const cat = await reportesPrenec.catalogo();
@@ -87,4 +102,39 @@ async function descartados(req, res, next) {
   }
 }
 
-module.exports = { nuevos, descartados };
+async function salas(req, res, next) {
+  try {
+    const p = await preparar(req, res, RANGO_SALAS);
+    if (!p) return;
+    const r = await reporteSalas.filas({ desde: p.desde, hasta: p.hasta, grupos: p.grupos });
+    if (r.demasiados) return invalido(res, DEMASIADOS);
+    registrar('salas', req, p, r.filas.length);
+    return ok(res, { desde: p.desde, hasta: p.hasta, erp_error: r.erp_error, total: r.filas.length, filas: r.filas });
+  } catch (e) {
+    return next(e);
+  }
+}
+
+// El Excel vuelve a armar las filas del rango y deja las de los ids, en el orden de la pantalla.
+async function salasExcel(req, res, next) {
+  try {
+    const p = await preparar(req, res, { ...RANGO_SALAS, fuente: req.body });
+    if (!p) return;
+    const r = await reporteSalas.filas({ desde: p.desde, hasta: p.hasta, grupos: p.grupos });
+    if (r.demasiados) return invalido(res, DEMASIADOS);
+    const filas = reporteSalas.enOrden(r.filas, req.body.ids);
+    const buffer = await reporteSalasExcel.escribir({ desde: p.desde, hasta: p.hasta, filas, erpError: r.erp_error });
+    registrar('salas_excel', req, p, filas.length);
+    res.set({
+      'Content-Type': XLSX,
+      'Content-Disposition': `attachment; filename="salas-velacion-${p.desde}-a-${p.hasta}.xlsx"`,
+      'Content-Length': buffer.length,
+      'Cache-Control': 'no-store'
+    });
+    return res.send(buffer);
+  } catch (e) {
+    return next(e);
+  }
+}
+
+module.exports = { nuevos, descartados, salas, salasExcel };
