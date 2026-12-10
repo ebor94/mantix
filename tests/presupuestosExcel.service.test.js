@@ -48,6 +48,7 @@ describe('escribir', () => {
     const ws = wb.getWorksheet('Presupuesto');
     expect(ws.getCell('A1').value).toBe('Presupuesto');
     expect(ws.getCell('A1').font.bold).toBe(true);
+    expect(ws.getCell('A2').value).toBe('Cambia solo los valores. No agregues filas ni columnas.');
     expect(ws.getRow(3).values.slice(1)).toEqual(['ID', 'Usuario de red', 'Asesor', 'Osarios', 'Bóvedas', 'Total meta']);
     expect(ws.getCell('A3').font.bold).toBe(true);
     expect(ws.getRow(4).values.slice(1, 4)).toEqual([7, 'aperez', 'Ana Pérez']);
