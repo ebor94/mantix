@@ -2,14 +2,24 @@
  * sv/services/buscador.service.js
  * Búsqueda global cross-entidad (personas, prospectos) respetando scope.
  * Los prospectos se buscan por nombre y teléfono y, si lo escrito puede ser un
- * número de orden (contrato), también por prosp_orden_servicio; esos van
- * primero (spec 2026-12-09). Empresas y casos se sumarán en Fases 2 y 4.
+ * número de orden (contrato) y tiene un dígito, también por
+ * prosp_orden_servicio: la orden exacta va primero, luego nombre y teléfono
+ * y al final las órdenes parciales (spec 2026-12-09). Empresas y casos se
+ * sumarán en Fases 2 y 4.
  */
 const { Op, fn, col } = require('sequelize');
 const { SvPersona, SvProspecto, SvEstado, SvUsuario } = require('../models');
 const { normalizar } = require('../utils/telefono');
 const { ordenServicioValida } = require('../utils/ordenServicio');
 const { buildScopeWhere } = require('./prospectos.service');
+
+const TIENE_DIGITO = /\d/;
+
+// El número de orden que se busca, o null si lo escrito no puede serlo: sin
+// dígitos, con espacios por dentro o de más de 20 caracteres.
+function ordenBuscada(q) {
+  return TIENE_DIGITO.test(q) ? ordenServicioValida(q) : null;
+}
 
 // Persona, estado y asesor de cada prospecto encontrado.
 function incluir(persona) {
@@ -26,21 +36,30 @@ function porOrden(orden, scope, limit) {
   return SvProspecto.findAll({
     where: { ...buildScopeWhere(scope), prosp_orden_servicio: { [Op.like]: `%${orden}%` } },
     include: incluir(),
-    order: [[fn('LENGTH', col('prosp_orden_servicio')), 'ASC'], ['prosp_id', 'DESC']],
+    order: [[fn('LENGTH', col('SvProspecto.prosp_orden_servicio')), 'ASC'], ['prosp_id', 'DESC']],
     limit
   });
 }
 
-// Primero los encontrados por orden y luego los demás, sin repetir, hasta limit.
-function unir(primero, despues, limit) {
+// Une las listas en ese orden, sin repetir prosp_id, hasta limit.
+function unir(listas, limit) {
   const vistos = new Set();
   const lista = [];
-  for (const p of [...primero, ...despues]) {
+  for (const p of listas.flat()) {
     if (vistos.has(p.prosp_id)) continue;
     vistos.add(p.prosp_id);
     lista.push(p);
   }
   return lista.slice(0, limit);
+}
+
+// La orden exacta va primero, luego nombre y teléfono, y al final las órdenes
+// que solo contienen lo escrito, para que no tapen al cliente que se busca por
+// teléfono. Se compara sin distinguir mayúsculas, como el LIKE de MySQL.
+function ordenar(orden, deOrden, deNombre, limit) {
+  if (!orden) return unir([deNombre], limit);
+  const exacta = (p) => String(p.prosp_orden_servicio).toLowerCase() === orden.toLowerCase();
+  return unir([deOrden.filter(exacta), deNombre, deOrden.filter((p) => !exacta(p))], limit);
 }
 
 async function buscar({ q, scope, limit = 5 }) {
@@ -49,7 +68,7 @@ async function buscar({ q, scope, limit = 5 }) {
   const term = `%${q}%`;
   const norm = normalizar(q) || q;
   const termNorm = `%${norm}%`;
-  const orden = ordenServicioValida(q);
+  const orden = ordenBuscada(q);
 
   const [personas, prospectosOrden, prospectosNombre] = await Promise.all([
     SvPersona.findAll({
@@ -82,7 +101,7 @@ async function buscar({ q, scope, limit = 5 }) {
     })
   ]);
 
-  return { personas, prospectos: unir(prospectosOrden, prospectosNombre, limit), empresas: [], casos: [] };
+  return { personas, prospectos: ordenar(orden, prospectosOrden, prospectosNombre, limit), empresas: [], casos: [] };
 }
 
 module.exports = { buscar };

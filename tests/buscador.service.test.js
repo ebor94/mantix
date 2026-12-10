@@ -11,7 +11,7 @@ const { buscar } = require('../src/sv/services/buscador.service');
 
 const scope = { areaId: 2 };
 const alcance = { prosp_activo: 1, prosp_area_id: 2 };
-const prosp = (prosp_id) => ({ prosp_id });
+const prosp = (prosp_id, prosp_orden_servicio) => ({ prosp_id, prosp_orden_servicio });
 const ids = (r) => r.prospectos.map((p) => p.prosp_id);
 const llamadas = () => SvProspecto.findAll.mock.calls.map(([o]) => o);
 const consultaOrden = () => llamadas().find((o) => o.where.prosp_orden_servicio);
@@ -41,26 +41,42 @@ describe('búsqueda por número de orden', () => {
       { model: SvEstado, as: 'estado' },
       { model: SvUsuario, as: 'asesor', attributes: ['usr_id', 'usr_nombre', 'usr_apellido'] }
     ]);
-    expect(o.order).toEqual([[fn('LENGTH', col('prosp_orden_servicio')), 'ASC'], ['prosp_id', 'DESC']]);
+    expect(o.order).toEqual([[fn('LENGTH', col('SvProspecto.prosp_orden_servicio')), 'ASC'], ['prosp_id', 'DESC']]);
     expect(o.limit).toBe(5);
   });
 
-  test('los encontrados por orden van primero y no se repiten', async () => {
-    responder({ orden: [prosp(7), prosp(3)], nombre: [prosp(3), prosp(9)] });
-    expect(ids(await buscar({ q: '42662', scope, limit: 5 }))).toEqual([7, 3, 9]);
+  test('la orden exacta va primero, luego nombre y teléfono, y al final las parciales', async () => {
+    responder({ orden: [prosp(7, '42662'), prosp(5, '142662')], nombre: [prosp(9), prosp(5)] });
+    expect(ids(await buscar({ q: '42662', scope, limit: 5 }))).toEqual([7, 9, 5]);
+  });
+
+  test('las órdenes parciales no tapan a los encontrados por teléfono', async () => {
+    responder({ orden: [prosp(1, '42662'), prosp(2, '52662'), prosp(3, '62662')], nombre: [prosp(8)] });
+    expect(ids(await buscar({ q: '2662', scope, limit: 3 }))).toEqual([8, 1, 2]);
+  });
+
+  test('la orden exacta se reconoce sin distinguir mayúsculas', async () => {
+    responder({ orden: [prosp(4, 'OS-12')], nombre: [prosp(6)] });
+    expect(ids(await buscar({ q: 'os-12', scope, limit: 5 }))).toEqual([4, 6]);
   });
 
   test('el total no pasa del límite', async () => {
-    responder({ orden: [prosp(1), prosp(2)], nombre: [prosp(3), prosp(4)] });
+    responder({ orden: [prosp(1, '42662'), prosp(2, '42662')], nombre: [prosp(3), prosp(4)] });
     expect(ids(await buscar({ q: '42662', scope, limit: 3 }))).toEqual([1, 2, 3]);
   });
 
-  test('con un espacio por dentro no busca por orden', async () => {
+  test('sin dígitos no busca por orden', async () => {
     responder({ nombre: [prosp(5)] });
-    const r = await buscar({ q: 'Ana Ruiz', scope, limit: 5 });
+    const r = await buscar({ q: 'Ana', scope, limit: 5 });
     expect(SvProspecto.findAll).toHaveBeenCalledTimes(1);
     expect(consultaOrden()).toBeUndefined();
     expect(ids(r)).toEqual([5]);
+  });
+
+  test('con un espacio por dentro no busca por orden', async () => {
+    await buscar({ q: '426 62', scope, limit: 5 });
+    expect(SvProspecto.findAll).toHaveBeenCalledTimes(1);
+    expect(consultaOrden()).toBeUndefined();
   });
 
   test('con más de 20 caracteres no busca por orden', async () => {
