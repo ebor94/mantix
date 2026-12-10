@@ -793,6 +793,7 @@ SELECT o.orden_servicio,
        RTRIM(o.descripcion_convenio)             AS convenio,
        o.inhumacion                              AS destino_codigo,
        o.observaciones                           AS observaciones,
+       ${NOMBRE_SQL} AS ser_querido,
        ex.tercero_nombre                         AS exequia_lugar,
        CONVERT(varchar(10), ex.fecha, 23)        AS exequia_fecha,
        LTRIM(RTRIM(CASE WHEN CHARINDEX('-', ex.observacion) > 0
@@ -831,6 +832,8 @@ function armarResumen(fila, conContratante = false) {
     destino_final: tipo || lugar ? { tipo, lugar } : null,
     observaciones: textoONull(fila.observaciones),
     exequia:       exequia.fecha || exequia.hora || exequia.lugar ? exequia : null,
+    // Sin segundo apellido quedan dos espacios en medio del nombre.
+    ser_querido:   textoONull(String(fila.ser_querido ?? '').replace(/\s+/g, ' ')),
   }
   if (conContratante) {
     // Sin segundo apellido quedan dos espacios en medio del nombre (como en el R-34).
@@ -849,6 +852,9 @@ function armarResumen(fila, conContratante = false) {
  * Devuelve un objeto con el contrato (sin espacios) como clave; un contrato
  * que el ERP no conoce no aparece. Sin contratos válidos devuelve {} sin pedir
  * la conexión. Con más de TOPE_RESUMEN lanza malUso (400) antes de conectar.
+ *
+ * Cada orden trae ser_querido: el nombre del fallecido con la misma expresión
+ * de la pantalla de duelo (NOMBRE_SQL), o null (spec 2026-12-09).
  *
  * Con { conContratante: true } (ficha del prospecto, spec 2026-12-01) cada
  * orden trae además contratante: { nombre, telefono } o null.

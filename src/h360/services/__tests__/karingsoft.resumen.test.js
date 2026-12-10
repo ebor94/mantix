@@ -48,11 +48,15 @@ const rechazo = async promesa => {
 // licencia de inhumación y el resumen deben usar exactamente esta.
 const LUGAR_DESTINO = "CASE WHEN df.servicio_desc LIKE '%Olivos%' THEN 'JARDINES LOS OLIVOS' WHEN df.servicio_desc LIKE '%Esperanza%' THEN 'JARDINES LA ESPERANZA' WHEN df.servicio_desc LIKE '%Pamplona%' THEN 'JARDINES DE PAMPLONA' ELSE ISNULL(df.tercero_nombre, df.servicio_desc) END"
 
+// La expresión del nombre del fallecido, con los espacios colapsados. El resumen
+// y la pantalla de duelo (R-56) deben usar exactamente esta.
+const NOMBRE_FALLECIDO = "LTRIM(RTRIM( LTRIM(RTRIM(ISNULL(o.primer_apellido_fallecido,''))) + ' ' + LTRIM(RTRIM(ISNULL(o.segundo_apellido_fallecido,''))) + ' ' + LTRIM(RTRIM(ISNULL(o.nombres_fallecido,'')))))"
+
 const FILA = (extra = {}) => ({
   orden_servicio: '42652', tipo_servicio: 'PLAN EXEQUIAL', convenio: 'COOMEVA',
   destino_codigo: 'I', observaciones: 'Llegan a las 3',
   exequia_lugar: 'PARROQUIA SAN JOSE', exequia_fecha: '2026-12-04', exequia_hora_cruda: '230PM',
-  destino_lugar: 'JARDINES LOS OLIVOS', ...extra
+  destino_lugar: 'JARDINES LOS OLIVOS', ser_querido: 'PEREZ GOMEZ LUIS', ...extra
 })
 
 describe('resumenServicios: qué contratos consulta', () => {
@@ -173,6 +177,7 @@ describe('resumenServicios: cómo entrega cada orden', () => {
         destino_final: { tipo: 'Inhumación', lugar: 'JARDINES LOS OLIVOS' },
         observaciones: 'Llegan a las 3',
         exequia: { fecha: '2026-12-04', hora: '2:30 PM', lugar: 'PARROQUIA SAN JOSE' },
+        ser_querido: 'PEREZ GOMEZ LUIS',
       },
     })
   })
@@ -267,5 +272,30 @@ describe('resumenServicios: contratante de la orden (ficha del prospecto)', () =
     const r = await ks.resumenServicios(['A', 'B'], { conContratante: true })
     expect(r.A.contratante).toBeNull()
     expect(r.B.contratante).toEqual({ nombre: null, telefono: '3001234567' })
+  })
+})
+
+describe('resumenServicios: ser querido (spec 2026-12-09)', () => {
+  test('lee el nombre del fallecido con la misma expresión de la pantalla de duelo', async () => {
+    await ks.resumenServicios(['A-1'])
+    expect(plano(consultas[0].sql)).toContain(`${NOMBRE_FALLECIDO} AS ser_querido`)
+    consultas.length = 0
+    await ks.resumenServicios(['A-1'], { conContratante: true })
+    expect(plano(consultas[0].sql)).toContain(`${NOMBRE_FALLECIDO} AS ser_querido`)
+    consultas.length = 0
+    await ks.ordenesDelRango('2026-11-04', '2026-11-05')
+    expect(plano(consultas[0].sql)).toContain(`${NOMBRE_FALLECIDO} AS nombre_ser_querido`)
+  })
+
+  test('entrega el ser querido con los espacios colapsados', async () => {
+    filas = [FILA({ ser_querido: ' PEREZ  LUIS CARLOS ' })]
+    const r = await ks.resumenServicios(['42652'])
+    expect(r['42652'].ser_querido).toBe('PEREZ LUIS CARLOS')
+  })
+
+  test.each([[null], [''], ['   ']])('con %p el ser querido es null', async (valor) => {
+    filas = [FILA({ ser_querido: valor })]
+    const r = await ks.resumenServicios(['42652'])
+    expect(r['42652'].ser_querido).toBeNull()
   })
 })
