@@ -28,7 +28,10 @@ function resolutor({ listaCompleta = true } = {}) {
       10: { id: 10, codigo: 'H360-10', nombre_ser_querido: 'María', contrato: 'C-1', estado: 'NUEVO' },
       12: { id: 12, codigo: 'H360-12', nombre_ser_querido: 'Pedro', contrato: 'C-2', estado: 'ASISTENCIA' },
     }[id] || null)),
-    obtenerAsistenciaEnTraslado: jest.fn(async (id) => (id === 30 ? { id: 30, codigo: 'H360-30', nombre_ser_querido: 'Luis', contrato: 'C-3', estado: 'SALA' } : null)),
+    obtenerAsistenciaEnTraslado: jest.fn(async (id) => ({
+      30: { id: 30, codigo: 'H360-30', nombre_ser_querido: 'Luis', contrato: 'C-3', estado: 'SALA' },
+      31: { id: 31, codigo: 'H360-31', nombre_ser_querido: 'Rosa', contrato: 'C-4', estado: 'ENCOFRADO' },
+    }[id] || null)),
     obtenerSede: jest.fn(async (id) => (id === 2 ? { id: 2, codigo: 'S2', nombre: 'Sede Norte', ciudad: 'Cúcuta' } : null)),
     obtenerExequiaVigente: jest.fn(async (id) => (id === 20 ? { id: 20, tipo: 'Misa', fecha: '2026-10-30', hora: '10:00', asistencia_codigo: 'H360-10', nombre_ser_querido: 'María' } : null)),
   };
@@ -216,13 +219,25 @@ describe('resolver', () => {
     expect(una.columnas.referencia_snapshot).not.toHaveProperty('asistencias');
   });
 
-  test('solo los motivos de asistencia admiten varias', async () => {
+  test('traslado: varias asistencias con un mismo destino; cada una debe estar en traslado', async () => {
     const { r } = resolutor();
-    expect(await errorDe(() => r.resolver(propio({ motivo_id: 6, asistencia_ids: [30, 31], destino_sede_id: 2 })))).toMatchObject({
-      statusCode: 422, message: 'Este motivo admite una sola asistencia',
+    const { columnas } = await r.resolver(propio({ motivo_id: 6, asistencia_ids: [30, 31], destino_sede_id: 2 }));
+    expect(columnas).toMatchObject({
+      asistencia_id: 30,
+      referencia_snapshot: {
+        tipo: 'TRASLADO', codigo: 'H360-30', destino_sede_id: 2, destino: 'Sede Norte',
+        asistencias: [
+          { id: 30, codigo: 'H360-30', nombre_ser_querido: 'Luis', contrato: 'C-3' },
+          { id: 31, codigo: 'H360-31', nombre_ser_querido: 'Rosa', contrato: 'C-4' },
+        ],
+      },
     });
-    const { columnas } = await r.resolver(propio({ motivo_id: 6, asistencia_ids: [30], destino_sede_id: 2 }));
-    expect(columnas.asistencia_id).toBe(30);
+    expect(await errorDe(() => r.resolver(propio({ motivo_id: 6, asistencia_ids: [30, 32], destino_sede_id: 2 })))).toMatchObject({
+      statusCode: 422, message: 'La asistencia no está en encofrado, encuentro ni velación',
+    });
+    const { columnas: una } = await r.resolver(propio({ motivo_id: 6, asistencia_ids: [30], destino_sede_id: 2 }));
+    expect(una.asistencia_id).toBe(30);
+    expect(una.referencia_snapshot).not.toHaveProperty('asistencias');
   });
 
   test('conductores adicionales: se validan como el principal y no se repiten', async () => {
@@ -368,4 +383,18 @@ test('porSerQuerido: una fila por Ser Querido, cada una con su asistencia y un s
   const suelta = { asistencia_id: 1, referencia_snapshot: { tipo: 'ASISTENCIA', codigo: 'A' } };
   expect(porSerQuerido(suelta)).toEqual([suelta]);
   expect(porSerQuerido({ referencia_snapshot: null })).toEqual([{ referencia_snapshot: null }]);
+});
+
+test('porSerQuerido en un traslado: cada fila conserva el destino', () => {
+  const columnas = {
+    asistencia_id: 30,
+    referencia_snapshot: {
+      tipo: 'TRASLADO', codigo: 'H360-30', nombre_ser_querido: 'Luis', contrato: 'C-3', destino_sede_id: 2, destino: 'Sede Norte',
+      asistencias: [{ id: 30, codigo: 'H360-30', nombre_ser_querido: 'Luis', contrato: 'C-3' }, { id: 31, codigo: 'H360-31', nombre_ser_querido: 'Rosa', contrato: 'C-4' }],
+    },
+  };
+  expect(porSerQuerido(columnas).map((c) => [c.asistencia_id, c.referencia_snapshot])).toEqual([
+    [30, { tipo: 'TRASLADO', codigo: 'H360-30', nombre_ser_querido: 'Luis', contrato: 'C-3', destino_sede_id: 2, destino: 'Sede Norte' }],
+    [31, { tipo: 'TRASLADO', codigo: 'H360-31', nombre_ser_querido: 'Rosa', contrato: 'C-4', destino_sede_id: 2, destino: 'Sede Norte' }],
+  ]);
 });

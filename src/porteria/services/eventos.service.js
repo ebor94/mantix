@@ -215,8 +215,12 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
     if (actual.grupo_id && columnas.motivo_id !== actual.motivo_id) {
       throw regla('El motivo no se cambia en un registro con varios Seres Queridos; anúlalo y regístralo de nuevo');
     }
-    // Lo que comparte el vehículo (conductores, opción, km, observaciones) cambia en todas las filas del grupo.
+    // Lo que comparte el vehículo (conductores, opción, km, observaciones y el destino de un traslado) cambia en
+    // todas las filas del grupo.
     const compartidos = CAMPOS_DEL_GRUPO.filter((c) => (CAMPOS_CONDUCTOR.includes(c) ? cambia(CAMPOS_CONDUCTOR) : c in cambios));
+    const ref = columnas.referencia_snapshot;
+    const destino = ref && ref.tipo === 'TRASLADO' && ('destino_sede_id' in cambios || 'destino_texto' in cambios)
+      ? { destino_sede_id: ref.destino_sede_id ?? null, destino: ref.destino ?? null } : null;
 
     return conTransaccion(bd, async (conn) => {
       const antes = await repoEventos.obtener(conn, id, { bloquear: true });
@@ -230,11 +234,12 @@ function crearServicioEventos({ bd, h360, conductores, motivos, vehiculosExterno
       await registrarAuditoria(conn, {
         usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: id, accion: 'CORREGIR', antes, despues, ip: ctx.ip,
       });
-      if (actual.grupo_id && compartidos.length) {
+      if (actual.grupo_id && (compartidos.length || destino)) {
         const otras = (await repoEventos.filasDelGrupo(conn, actual.grupo_id, { bloquear: true })).filter((f) => f.id !== id && !f.anulado);
         const valores = Object.fromEntries(compartidos.map((c) => [c, columnas[c]]));
         for (const otra of otras) {
-          await repoEventos.actualizar(conn, otra.id, valores, sesion.usuario);
+          const propios = destino && otra.referencia ? { referencia_snapshot: { ...otra.referencia, ...destino } } : {};
+          await repoEventos.actualizar(conn, otra.id, { ...valores, ...propios }, sesion.usuario);
           await registrarAuditoria(conn, {
             usuario: sesion.usuario, apiCodigo: ctx.apiCodigo, entidad: 'evento', entidadId: otra.id, accion: 'CORREGIR',
             antes: otra, despues: await repoEventos.obtener(conn, otra.id), ip: ctx.ip,

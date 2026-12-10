@@ -82,7 +82,7 @@ components:
         referencia_texto: { type: string, maxLength: 255, nullable: true }
         destino_sede_id: { type: integer, minimum: 1, nullable: true, description: 'Motivo TRASLADO: sede de destino (tiene prioridad sobre destino_texto)' }
         destino_texto: { type: string, maxLength: 150, nullable: true, description: 'Motivo TRASLADO: destino escrito cuando no es una sede' }
-        asistencia_ids: { type: array, maxItems: 10, items: { type: integer }, description: 'Solo motivos ASISTENCIA: varios seres queridos en el mismo vehículo (tiene prioridad sobre asistencia_id). Se guarda una fila por cada uno, enlazadas por grupo_id; la respuesta es la primera, con `grupo` (las filas del vehículo)' }
+        asistencia_ids: { type: array, maxItems: 10, items: { type: integer }, description: 'Motivos ASISTENCIA y TRASLADO (un solo destino para todos): varios seres queridos en el mismo vehículo (tiene prioridad sobre asistencia_id). Se guarda una fila por cada uno, enlazadas por grupo_id; la respuesta es la primera, con `grupo` (las filas del vehículo)' }
         conductores_adicionales: { type: array, maxItems: 3, description: 'Otros conductores del vehículo (además del principal); cada uno con conductor_usuario o conductor_otro + conductor_nombre, y conductor_documento para proveedores. En una corrección se envía la lista completa.', items: { type: object, properties: { conductor_usuario: { type: string }, conductor_nombre: { type: string }, conductor_documento: { type: string }, conductor_otro: { type: boolean } } } }
         opcion: { type: string, maxLength: 60, nullable: true, description: 'Una de las opciones del motivo; obligatoria si el motivo tiene opciones' }
         conductor_usuario: { type: string, maxLength: 100, nullable: true }
@@ -192,7 +192,7 @@ paths:
                 referencia_texto: { type: string }
                 destino_sede_id: { type: integer }
                 destino_texto: { type: string }
-                asistencia_ids: { type: array, maxItems: 1, items: { type: integer }, description: 'Al corregir se elige un solo Ser Querido (más de uno → 422). En una fila de un grupo, conductores, opción, km y observaciones cambian en todas las filas vigentes del grupo, y el motivo no se cambia (422)' }
+                asistencia_ids: { type: array, maxItems: 1, items: { type: integer }, description: 'Al corregir se elige un solo Ser Querido (más de uno → 422). En una fila de un grupo, conductores, opción, km, observaciones y el destino de un traslado cambian en todas las filas vigentes del grupo, y el motivo no se cambia (422)' }
                 conductores_adicionales: { type: array, maxItems: 3, description: 'Otros conductores del vehículo (además del principal); cada uno con conductor_usuario o conductor_otro + conductor_nombre, y conductor_documento para proveedores. En una corrección se envía la lista completa.', items: { type: object, properties: { conductor_usuario: { type: string }, conductor_nombre: { type: string }, conductor_documento: { type: string }, conductor_otro: { type: boolean } } } }
                 opcion: { type: string }
                 conductor_usuario: { type: string }

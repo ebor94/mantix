@@ -71,6 +71,28 @@ describe('traslado de seres queridos', () => {
     expect(await errorDe(eventos.corregir(r.id, { asistencia_id: 2601 }, guarda1))).toMatchObject({
       statusCode: 422, message: 'La asistencia no está en encofrado, encuentro ni velación',
     });
+    await eventos.anular(r.id, { motivo: 'prueba' }, guarda1);
+  });
+
+  test('varios Seres Queridos en un traslado: una fila por cada uno con el mismo destino', async () => {
+    await conn.query("UPDATE asistencias SET estado = 'ENCOFRADO' WHERE id = 2604");
+    const r = await eventos.registrar(salidaPropia('E6P005', {
+      motivo_id: m.TRASLADO_SERES_QUERIDOS, asistencia_ids: [2602, 2604], destino_sede_id: 2602,
+    }), guarda1);
+    const [filas] = await conn.query("SELECT asistencia_id, grupo_id, referencia_snapshot FROM por_eventos WHERE placa = 'E6P005' AND anulado = 0 ORDER BY id");
+    expect(filas.map((f) => [f.asistencia_id, f.grupo_id])).toEqual([[2602, r.id], [2604, r.id]]);
+    expect(filas.map((f) => f.referencia_snapshot)).toEqual([
+      { tipo: 'TRASLADO', codigo: 'H360-E6-2602', nombre_ser_querido: 'Marta', contrato: 'C-7', destino_sede_id: 2602, destino: 'Sede E6 Norte' },
+      { tipo: 'TRASLADO', codigo: 'H360-E6-2604', nombre_ser_querido: 'Pedro', contrato: 'C-9', destino_sede_id: 2602, destino: 'Sede E6 Norte' },
+    ]);
+    // El destino es del vehículo: al corregirlo cambia en todas las filas del grupo.
+    await eventos.corregir(r.id, { motivo_id: m.TRASLADO_SERES_QUERIDOS, asistencia_id: 2602, destino_sede_id: null, destino_texto: 'Cementerio Central' }, guarda1);
+    const [despues] = await conn.query("SELECT referencia_snapshot FROM por_eventos WHERE placa = 'E6P005' AND anulado = 0 ORDER BY id");
+    expect(despues.map((f) => [f.referencia_snapshot.codigo, f.referencia_snapshot.destino])).toEqual([
+      ['H360-E6-2602', 'Cementerio Central'], ['H360-E6-2604', 'Cementerio Central'],
+    ]);
+    await eventos.anular(r.id, { motivo: 'prueba', todo_el_grupo: true }, guarda1);
+    await conn.query("UPDATE asistencias SET estado = 'NUEVO' WHERE id = 2604");
   });
 });
 

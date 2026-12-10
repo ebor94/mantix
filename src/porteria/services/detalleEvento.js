@@ -134,9 +134,8 @@ function crearResolutorDetalle({ h360, conductores, motivos }) {
   const fotoAsistencia = (a) => ({ codigo: a.codigo, nombre_ser_querido: a.nombre_ser_querido, contrato: a.contrato });
 
   async function resolverReferencia(motivo, entrada) {
-    // asistencia_ids (varias) tiene prioridad sobre asistencia_id; solo los motivos de asistencia admiten más de una.
+    // asistencia_ids (varias) tiene prioridad sobre asistencia_id; los motivos de asistencia y de traslado admiten varias.
     const ids = entrada.asistencia_ids && entrada.asistencia_ids.length ? entrada.asistencia_ids : entrada.asistencia_id ? [entrada.asistencia_id] : [];
-    if (motivo.tipo_referencia === 'TRASLADO' && ids.length > 1) throw regla('Este motivo admite una sola asistencia');
     const datos = { ...entrada, asistencia_id: ids[0] ?? null };
     switch (motivo.tipo_referencia) {
       case 'ASISTENCIA': {
@@ -181,14 +180,20 @@ function crearResolutorDetalle({ h360, conductores, motivos }) {
           if (motivo.referencia_obligatoria) throw regla('Selecciona la asistencia');
           return SIN_REFERENCIA;
         }
-        const a = await h360.obtenerAsistenciaEnTraslado(datos.asistencia_id);
-        if (!a) throw regla('La asistencia no está en encofrado, encuentro ni velación');
+        const asistencias = [];
+        for (const id of ids) {
+          const a = await h360.obtenerAsistenciaEnTraslado(id);
+          if (!a) throw regla('La asistencia no está en encofrado, encuentro ni velación');
+          asistencias.push(a);
+        }
+        const [primera] = asistencias;
+        // Un solo destino para todos los Seres Queridos del vehículo.
         return {
           ...SIN_REFERENCIA,
-          asistencia_id: a.id,
+          asistencia_id: primera.id,
           referencia_snapshot: {
-            tipo: 'TRASLADO', codigo: a.codigo, nombre_ser_querido: a.nombre_ser_querido, contrato: a.contrato,
-            ...await resolverDestino(datos),
+            tipo: 'TRASLADO', ...fotoAsistencia(primera), ...await resolverDestino(datos),
+            ...(asistencias.length > 1 ? { asistencias: asistencias.map((a) => ({ id: a.id, ...fotoAsistencia(a) })) } : {}),
           },
         };
       }
@@ -309,7 +314,9 @@ function crearResolutorDetalle({ h360, conductores, motivos }) {
 function porSerQuerido(columnas) {
   const lista = columnas.referencia_snapshot && columnas.referencia_snapshot.asistencias;
   if (!Array.isArray(lista) || lista.length < 2) return [columnas];
-  return lista.map(({ id, ...foto }) => ({ ...columnas, asistencia_id: id, referencia_snapshot: { tipo: 'ASISTENCIA', ...foto } }));
+  // Cada fila conserva lo demás del snapshot (el tipo y, en un traslado, el destino) con los datos de su Ser Querido.
+  const { asistencias, ...comun } = columnas.referencia_snapshot;
+  return lista.map(({ id, ...foto }) => ({ ...columnas, asistencia_id: id, referencia_snapshot: { ...comun, ...foto } }));
 }
 
 /** Lo que comparten las filas de un mismo vehículo con varios Seres Queridos: al corregir una, cambia en todas. */
