@@ -17,4 +17,8 @@ router.get('/prenec/descartados', validate(v.reportes.prenecDescartados, 'query'
 router.get('/prenec/salas',        validate(v.reportes.prenecSalas, 'query'),     prenec.salas);
 router.post('/prenec/salas/excel', validate(v.reportes.prenecSalasExcel, 'body'), prenec.salasExcel);
 
+// Ventas (spec 2026-12-11)
+router.get('/prenec/ventas',        validate(v.reportes.prenecVentas, 'query'),     prenec.ventas);
+router.post('/prenec/ventas/excel', validate(v.reportes.prenecVentasExcel, 'body'), prenec.ventasExcel);
+
 module.exports = router;

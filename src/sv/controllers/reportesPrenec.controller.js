@@ -4,10 +4,15 @@
  * (Supervisor, Coordinador, Jefe PAP) ve solo sus grupos; los demás, toda el área. Solo lee.
  * Salas de velación (spec 2026-12-10) muestra todos los servicios a todos: los grupos solo
  * deciden quién ve el historial de cada cliente. Su rango llega hasta 92 días.
+ * Ventas (spec 2026-12-11): las ventas de los clientes que el usuario ve (sus grupos, o toda
+ * el área), con rango hasta 366 días.
  */
 const reportesPrenec = require('../services/reportesPrenec.service');
 const reporteSalas = require('../services/reporteSalas.service');
 const reporteSalasExcel = require('../services/reporteSalasExcel.service');
+const reporteVentas = require('../services/reporteVentas.service');
+const reporteVentasExcel = require('../services/reporteVentasExcel.service');
+const { filtrarProductos } = require('../services/reporteVentasResumen');
 const { ok, fail } = require('../utils/response');
 const { ERROR_CODES, ROLES_SUPERVISORES } = require('../config/constants');
 const { areaIdsAccesibles, grupoIdsAccesibles } = require('../utils/acceso');
@@ -22,6 +27,7 @@ const RANGO_SALAS = {
   mensajeRango: `En Salas de velación el rango no puede pasar de ${MAX_DIAS_SALAS} días`
 };
 const DEMASIADOS = `Hay más de ${reporteSalas.TOPE_FILAS} servicios en el rango; acórtalo`;
+const DEMASIADAS_VENTAS = `Hay más de ${reporteVentas.TOPE_VENTAS} ventas en el rango; acórtalo`;
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const prohibido = (res, mensaje) => fail(res, 403, ERROR_CODES.FORBIDDEN, mensaje);
@@ -137,4 +143,44 @@ async function salasExcel(req, res, next) {
   }
 }
 
-module.exports = { nuevos, descartados, salas, salasExcel };
+async function ventas(req, res, next) {
+  try {
+    const p = await preparar(req, res);
+    if (!p) return;
+    const r = await reporteVentas.ventas(p.cat, { grupos: p.grupos, desde: p.desde, hasta: p.hasta });
+    if (r.demasiados) return invalido(res, DEMASIADAS_VENTAS);
+    registrar('ventas', req, p, r.ventas.length);
+    return ok(res, { desde: p.desde, hasta: p.hasta, total: r.ventas.length, ventas: r.ventas });
+  } catch (e) {
+    return next(e);
+  }
+}
+
+// El Excel vuelve a leer las ventas del rango, deja las de los ids en el orden de la pantalla y
+// aplica el filtro de productos, que cambia los valores. El resumen lo arma el libro.
+async function ventasExcel(req, res, next) {
+  try {
+    const p = await preparar(req, res, { fuente: req.body });
+    if (!p) return;
+    const r = await reporteVentas.ventas(p.cat, { grupos: p.grupos, desde: p.desde, hasta: p.hasta });
+    if (r.demasiados) return invalido(res, DEMASIADAS_VENTAS);
+    const { ids, agrupar_por: agruparPor, orden_resumen: orden, productos, filtros_texto: filtrosTexto } = req.body;
+    const lista = filtrarProductos(reporteVentas.enOrden(r.ventas, ids), productos);
+    if (!lista.length) return invalido(res, 'No hay ventas para descargar');
+    const buffer = await reporteVentasExcel.escribir({
+      desde: p.desde, hasta: p.hasta, ventas: lista, agruparPor, orden, filtrosTexto
+    });
+    registrar('ventas_excel', req, p, lista.length);
+    res.set({
+      'Content-Type': XLSX,
+      'Content-Disposition': `attachment; filename="ventas-prenec-${p.desde}-a-${p.hasta}.xlsx"`,
+      'Content-Length': buffer.length,
+      'Cache-Control': 'no-store'
+    });
+    return res.send(buffer);
+  } catch (e) {
+    return next(e);
+  }
+}
+
+module.exports = { nuevos, descartados, salas, salasExcel, ventas, ventasExcel };

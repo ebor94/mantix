@@ -10,6 +10,7 @@ const { MOTIVOS_NO_COMPRA, SIN_MOTIVO } = require('../utils/motivosNoCompra');
 // Fecha de nacimiento: día sin hora y no posterior a hoy en Colombia.
 const diaNacimiento = diaISO.custom((dia, helpers) => (dia > hoyBogotaISO() ? helpers.error('any.invalid') : dia));
 const ventas = require('./ventas.validation');
+const { AGRUPACIONES, COLUMNAS_RESUMEN } = require('../services/reporteVentasResumen');
 const { MAX_ORDEN_SERVICIO, SIN_ESPACIOS } = require('../utils/ordenServicio');
 
 // Número de la orden de servicio del ERP (spec 2026-12-01): opcional, sin espacios por dentro.
@@ -238,6 +239,28 @@ const reportes = {
     desde: diaISO.required(),
     hasta: diaISO.required(),
     ids:   Joi.array().items(Joi.number().integer().min(1)).min(1).max(2000).unique().required()
+  }),
+  // Ventas (spec 2026-12-11). El rango se completa y se revisa en el controlador.
+  prenecVentas: Joi.object({
+    desde: diaISO,
+    hasta: diaISO
+  }),
+  // Excel de lo que se ve: ids en el orden del detalle (hasta TOPE_VENTAS = 3000 de
+  // reporteVentas.service), agrupación y orden del resumen, filtro de productos y textos.
+  prenecVentasExcel: Joi.object({
+    desde: diaISO.required(),
+    hasta: diaISO.required(),
+    ids: Joi.array().items(Joi.number().integer().min(1)).min(1).max(3000).unique().required(),
+    agrupar_por: Joi.string().valid(...AGRUPACIONES).default('fuente'),
+    orden_resumen: Joi.object({
+      columna: Joi.string().valid(...COLUMNAS_RESUMEN).required(),
+      sentido: Joi.string().valid('asc', 'desc').required()
+    }).default({ columna: 'total', sentido: 'desc' }),
+    productos: Joi.object({
+      categoria: Joi.string().max(50).allow(null).default(null),
+      prod_id: Joi.number().integer().min(1).allow(null).default(null)
+    }).default({ categoria: null, prod_id: null }),
+    filtros_texto: Joi.array().items(Joi.string().max(120)).max(10).default([])
   })
 };
 
