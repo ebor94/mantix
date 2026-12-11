@@ -18,11 +18,18 @@ router.get ('/:id/orden-servicio', ctrl.ordenServicioErp)
 // tiene que abrir aunque el directorio esté caído. Sin guarda de rol, igual
 // que /orden-servicio: un evento de portería no es dato reservado.
 router.get ('/:id/ingreso-porteria', ctrl.ingresoPorteria)
-// F-90: las salidas de vehículo que portería registró para el caso —placa,
-// conductor y quién las registró—. Aparte por lo mismo que /ingreso-porteria
-// (resuelve nombres por LDAP) y sin guarda de rol por lo mismo: la hora en que
-// salió un vehículo no es dato reservado.
-router.get ('/:id/salidas-porteria', ctrl.salidasPorteria)
+// F-90: TODOS los movimientos de vehículo que portería registró para el caso
+// —ingresos y salidas, con placa, conductor, destino y quién los registró—.
+// Aparte por lo mismo que /ingreso-porteria (resuelve nombres por LDAP) y sin
+// guarda de rol por lo mismo: la hora en que se movió un vehículo no es dato
+// reservado.
+//
+// Se llamaba /salidas-porteria y devolvía solo las SALIDAS, lo que escondía los
+// 23 traslados que portería registró como INGRESO. El nombre viejo no se deja
+// como alias: sería una ruta que miente sobre lo que devuelve. Un cliente viejo
+// en caché (es una PWA) recibirá 404 y su try/catch deja el bloque vacío hasta
+// que recargue.
+router.get ('/:id/eventos-porteria', ctrl.eventosPorteria)
 // F-10: los R-34 que se le emitieron al proveedor por el contrato del caso.
 // Lleva los valores pactados con cada proveedor, así que no se abre al
 // personal del laboratorio: lo ven los mismos que ya ven los servicios

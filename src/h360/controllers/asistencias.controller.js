@@ -279,7 +279,7 @@ async function tieneVelacion(asistenciaId) {
  * llegada que portería ya registró. Bloqueo sin salida.
  *
  * Por eso el fragmento vive en UNA constante y lo usan los tres lugares que
- * leen `por_eventos` (el portón, /ingreso-porteria y /salidas-porteria): si
+ * leen `por_eventos` (el portón, /ingreso-porteria y /eventos-porteria): si
  * uno reconociera el JSON y otro no, la pantalla diría «falta el ingreso» y
  * apagaría el botón sobre un caso que el backend sí deja pasar —se cambiaría
  * un bloqueo por otro—. Teniéndolo acá no se pueden separar por descuido.
@@ -836,52 +836,82 @@ async function ingresoPorteria(req, res, next) {
 }
 
 /**
- * GET /asistencias/:id/salidas-porteria
+ * GET /asistencias/:id/eventos-porteria
  *
- * El registro de portería de las SALIDAS del caso: cuándo salió el vehículo,
- * con qué placa, quién conducía y quién registró la salida. Es lo que muestra
- * el F-90 debajo de las exequias.
+ * TODO el registro de portería del caso: cada vez que un vehículo cruzó la
+ * portería por este Ser Querido —entrando o saliendo, con cualquier motivo—,
+ * con la hora, la placa, quién conducía, quién lo registró y a qué destino iba
+ * cuando el evento lo trae. Es lo que muestra el F-90 debajo de las exequias.
+ *
+ * Antes se llamaba /salidas-porteria y filtraba `sentido = 'SALIDA'`, y ese
+ * filtro ESCONDÍA registros que importan. Medido contra producción: de los 60
+ * eventos de motivo TRASLADO_SERES_QUERIDOS atados a una asistencia, 23 están
+ * registrados como INGRESO, y ninguno de esos 23 se veía en ninguna pantalla.
+ * El caso que lo destapó es la asistencia 599 (H360-2026-0556): el bloque
+ * mostraba la SALIDA de la recogida —nuestro vehículo saliendo a buscar al Ser
+ * Querido— y NO el traslado al destino final, que lo hizo un proveedor
+ * (FUNERARIA PAEZ) y quedó como INGRESO. El traslado al destino es justo lo
+ * que la familia pregunta.
+ *
+ * El nombre viejo pasó a ser mentira —ya no son solo salidas— y un nombre que
+ * miente es peor que no tenerlo, así que el endpoint es /eventos-porteria y la
+ * clave de la respuesta es `eventos`. Consecuencia operativa del renombre: es
+ * una PWA, así que un cliente viejo en caché va a seguir pidiendo
+ * /salidas-porteria y recibirá 404; su try/catch deja la lista vacía y el
+ * bloque simplemente no se pinta hasta que recargue, SIN aviso rojo. Se acepta
+ * porque este bloque es solo lectura: no se graba nada ni se pierde nada, y el
+ * resto del F-90 abre igual.
  *
  * Endpoint propio, al lado de /ingreso-porteria y por las mismas razones:
- * resuelve nombres por LDAP y el F-90 tiene que abrir aunque el directorio esté
- * lento o caído. Sin guarda de rol, igual que /orden-servicio e
+ * resuelve nombres por LDAP y el F-90 tiene que abrir aunque el directorio
+ * esté lento o caído. Sin guarda de rol, igual que /orden-servicio e
  * /ingreso-porteria: lo ve quien ya puede ver la asistencia, y la hora en que
- * salió un vehículo no es dato reservado.
+ * se movió un vehículo no es dato reservado.
  *
- * Decisiones de la consulta, todas medidas contra producción (41 salidas con
- * asistencia_id, en 35 asistencias):
+ * Decisiones de la consulta, todas medidas contra producción (eventos con
+ * asistencia_id, sin anular: SERES_QUERIDOS 82 ingresos / 79 salidas,
+ * SERES_QUERIDOS_TERCERIZADA 16 / 6, TRASLADO_SERES_QUERIDOS 23 / 37):
  *
- * - Es una LISTA, no un dato único: excluyendo anuladas hay 28 casos con una
- *   salida y 6 con dos. Van todas, en orden ascendente de `registrado_at`, que
- *   es el orden en que ocurrieron: la primera salida arriba.
- * - La salida se reconoce con EVENTO_ES_DE_LA_ASISTENCIA, el mismo fragmento
- *   del portón y de /ingreso-porteria: entran también las del Ser Querido que
+ * - NO se filtra por `sentido`. Es el cambio: el sentido se DEVUELVE para que
+ *   la pantalla etiquete cada renglón, pero no decide qué se ve. Un ingreso
+ *   escondido es un movimiento del Ser Querido que no quedó a la vista de
+ *   nadie.
+ * - NO se filtra por motivo, como antes. Los tres motivos que aparecen atados
+ *   a una asistencia son de Ser Querido, y el motivo viaja (`codigo` y
+ *   `nombre`) porque es el discriminador de QUÉ fue el movimiento: medido,
+ *   TRASLADO_SERES_QUERIDOS trae `$.destino` en los 60 casos y los otros dos
+ *   no lo traen en ninguno de los 183 — el traslado es el movimiento del Ser
+ *   Querido a un destino, los otros son la recogida inicial.
+ * - `destino` sale de `referencia_snapshot.$.destino`. Viene solo en los
+ *   traslados; en los demás es NULL y la pantalla no pinta el renglón vacío.
+ * - Es una LISTA y van todos, en orden ascendente de `registrado_at`, que es
+ *   el orden en que ocurrieron: el movimiento más antiguo arriba. En el caso
+ *   599 eso deja los tres eventos en su secuencia real —salida de la recogida,
+ *   regreso con el Ser Querido, y el traslado del proveedor al día siguiente—.
+ * - El evento se reconoce con EVENTO_ES_DE_LA_ASISTENCIA, el mismo fragmento
+ *   del portón y de /ingreso-porteria: entran también los del Ser Querido que
  *   viajó en un vehículo compartido y quedó en `$.asistencias[].id` en vez de
  *   en `asistencia_id`. Sin eso su F-90 salía sin el bloque de portería: el
- *   vehículo que lo llevó existe y está registrado, pero su caso no lo veía.
- * - `anulado = 0`: una salida anulada no ocurrió. Hay 1 anulada hoy, y
- *   mostrarla sería contarle a la familia un viaje que portería ya corrigió.
- *   La vista `v_por_movimientos` del propio módulo filtra igual, pero no sirve
- *   acá: no expone `asistencia_id`.
- * - NO se agrupa por exequia. `por_eventos.exequia_id` existe pero está en NULL
- *   en las 41 salidas: nunca se llena, así que no hay forma de decir a qué
- *   exequia pertenece cada salida. Colgarlas de cada tarjeta de exequia sería
- *   inventar un vínculo; van como registro del caso, en su propio bloque.
- * - NO se filtra por motivo. Los tres motivos que aparecen (SERES_QUERIDOS 33,
- *   TRASLADO_SERES_QUERIDOS 7, SERES_QUERIDOS_TERCERIZADA 1) son de ser
- *   querido, así que toda SALIDA con `asistencia_id` es del caso. El motivo se
- *   devuelve igual para que la pantalla lo nombre cuando no es el común.
- * - No se devuelve `referencia_texto`: está vacía en las 41, es una columna que
- *   el módulo de portería no llena. Pedirla solo daría una columna de guiones.
+ *   vehículo que lo movió existe y está registrado, pero su caso no lo veía.
+ * - `anulado = 0`: un evento anulado no ocurrió. Mostrarlo sería contarle a la
+ *   familia un movimiento que portería ya corrigió. La vista
+ *   `v_por_movimientos` del propio módulo filtra igual, pero no sirve acá: no
+ *   expone `asistencia_id`.
+ * - NO se agrupa por exequia. `por_eventos.exequia_id` existe pero nunca se
+ *   llena, así que no hay forma de decir a qué exequia pertenece cada
+ *   movimiento. Colgarlos de cada tarjeta de exequia sería inventar un
+ *   vínculo; van como registro del caso, en su propio bloque.
+ * - No se devuelve `referencia_texto`: es una columna que el módulo de
+ *   portería no llena. Pedirla solo daría una columna de guiones.
  * - `registrado_at` se formatea en SQL. Es un DATETIME y el pool no usa
- *   dateStrings, así que devuelto como objeto Express lo serializa en UTC: una
- *   salida de las 14:30 llegaría como 19:30Z y la pantalla mostraría la hora
- *   corrida, o el día anterior si fue de madrugada.
+ *   dateStrings, así que devuelto como objeto Express lo serializa en UTC: un
+ *   evento de las 14:30 llegaría como 19:30Z y la pantalla mostraría la hora
+ *   corrida, o el día anterior si fue de madrugada. El pool no se toca.
  *
  * Acá solo se LEE `por_eventos`, del módulo de Portería: ni se escribe ni se
  * toca su esquema.
  */
-async function salidasPorteria(req, res, next) {
+async function eventosPorteria(req, res, next) {
   try {
     const [[a]] = await db.query('SELECT id FROM asistencias WHERE id = ?', [req.params.id])
     if (!a) return res.status(404).json({ mensaje: 'Asistencia no encontrada' })
@@ -889,6 +919,7 @@ async function salidasPorteria(req, res, next) {
     const [filas] = await db.query(
       `SELECT DATE_FORMAT(e.registrado_at, '%Y-%m-%d %H:%i') AS registrado_at,
               e.registrado_por,
+              e.sentido,
               e.placa,
               e.conductor_nombre,
               e.empresa,
@@ -897,26 +928,28 @@ async function salidasPorteria(req, res, next) {
               e.inconsistente,
               e.inconsistencia_tipo,
               m.codigo AS motivo_codigo,
-              m.nombre AS motivo_nombre
+              m.nombre AS motivo_nombre,
+              JSON_UNQUOTE(JSON_EXTRACT(e.referencia_snapshot, '$.destino')) AS destino
          FROM por_eventos e
          JOIN por_motivos m ON m.id = e.motivo_id
         WHERE ${EVENTO_ES_DE_LA_ASISTENCIA}
-          AND e.sentido = 'SALIDA'
           AND e.anulado = 0
         ORDER BY e.registrado_at ASC, e.id ASC`, [req.params.id, req.params.id])
 
-    // La mayoría de los casos no tiene ningún evento de portería (41 salidas en
-    // ~500 asistencias): el módulo es nuevo y no todo caso mueve vehículo. No es
-    // un error, se responde la lista vacía y el F-90 no pinta el bloque.
-    const salidas = []
+    // Muchos casos no tienen ningún evento de portería: el módulo es nuevo y
+    // no todo caso mueve vehículo. No es un error, se responde la lista vacía
+    // y el F-90 no pinta el bloque.
+    const eventos = []
     for (const f of filas) {
-      // En serie y no con Promise.all a propósito: son una o dos filas, y
-      // cuando las dos salidas las registró el mismo portero —lo habitual— la
-      // segunda sale del caché en vez de abrir un segundo bind LDAP.
-      salidas.push({
+      // En serie y no con Promise.all a propósito: son dos o tres filas, y
+      // cuando varios movimientos los registró el mismo portero —lo habitual
+      // en la recogida, que sale y vuelve en el mismo turno— el segundo sale
+      // del caché en vez de abrir otro bind LDAP.
+      eventos.push({
         registrado_at:       f.registrado_at,
         registrado_por:      f.registrado_por,
         registrado_nombre:   await nombreDePortero(f.registrado_por),
+        sentido:             f.sentido,
         placa:               f.placa,
         conductor_nombre:    f.conductor_nombre,
         empresa:             f.empresa,
@@ -926,10 +959,17 @@ async function salidasPorteria(req, res, next) {
         inconsistencia_tipo: f.inconsistencia_tipo,
         motivo_codigo:       f.motivo_codigo,
         motivo_nombre:       f.motivo_nombre,
+        // JSON_UNQUOTE de un null de JSON devuelve la CADENA 'null', no NULL.
+        // Hoy no pasa (medido: la clave `destino` viene en los 60 traslados y
+        // falta en los otros 183 eventos, y una clave ausente sí da NULL),
+        // pero si portería empieza a guardar `"destino": null` la pantalla
+        // mostraría «Destino: null» a quien sigue el caso. Normalizarlo acá
+        // cuesta una línea.
+        destino:             f.destino && f.destino !== 'null' ? f.destino : null,
       })
     }
 
-    res.json({ salidas })
+    res.json({ eventos })
   } catch (err) { next(err) }
 }
 
@@ -1655,7 +1695,7 @@ async function avanzarPorEvento(asistenciaId, destino, { usuario, nombre, coment
   }
 }
 
-module.exports = { ordenServicioErp, r34DeLaAsistencia, ingresoPorteria, salidasPorteria, listar, resumen, obtener, rolDelConductor, tieneVelacion, tieneIngresoPorteria, obtenerHistorial, obtenerEtapa, crear, asignarActores, cambiarEstado, guardarEtapa, aprobar, agregarNota, desistir, avanzarPorEvento,
+module.exports = { ordenServicioErp, r34DeLaAsistencia, ingresoPorteria, eventosPorteria, listar, resumen, obtener, rolDelConductor, tieneVelacion, tieneIngresoPorteria, obtenerHistorial, obtenerEtapa, crear, asignarActores, cambiarEstado, guardarEtapa, aprobar, agregarNota, desistir, avanzarPorEvento,
   // Se exportan para probarlos: de ellos depende que un caso pueda avanzar, y
   // equivocarse deja a alguien pidiendo un formato que no puede llenar.
   hayVehiculoQueDesinfectar, requisitosEfectivos,
