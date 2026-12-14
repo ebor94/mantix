@@ -137,7 +137,15 @@ async function list({ scope, filtros = {}, page = 1, limit = 20 }) {
   return { items: rows, total: count, page: parseInt(page), limit: parseInt(limit) };
 }
 
-// Panel del día: 4 categorías ejecutadas en paralelo
+// Primer y último día del mes de un día 'YYYY-MM-DD'.
+function mesDe(dia) {
+  const [anio, mes] = dia.split('-').map(Number);
+  const ultimo = new Date(Date.UTC(anio, mes, 0)).getUTCDate();
+  const mm = String(mes).padStart(2, '0');
+  return { desde: `${anio}-${mm}-01`, hasta: `${anio}-${mm}-${String(ultimo).padStart(2, '0')}` };
+}
+
+// Panel del día: 4 listas y los contratos del mes, en paralelo
 async function panelDia({ scope, fecha, areaId, grupoId, subproceso }) {
   const hoy = aISO(fecha) || hoyISO();
   const { start: diaStart, end: diaEnd } = rangoDia(hoy);
@@ -151,12 +159,17 @@ async function panelDia({ scope, fecha, areaId, grupoId, subproceso }) {
     { model: SvEstado,  as: 'estado' },
     { model: SvUsuario, as: 'asesor', attributes: ['usr_id', 'usr_nombre', 'usr_apellido'] }
   ];
+  // "Completados hoy" solo trae gestiones de prospectos del área, el grupo y el subproceso del panel.
+  const delPanel = {};
+  for (const campo of ['prosp_area_id', 'prosp_grupo_id', 'prosp_subproceso']) {
+    if (baseWhere[campo] !== undefined) delPanel[campo] = baseWhere[campo];
+  }
 
   // Subquery: ids de estados FINAL (Contrato firmado, Cerrado, Perdido...). Estos
   // prospectos se excluyen de urgentes/hoy/nuevos porque ya no requieren gestión.
   const estadosNoFinales = literal(`(SELECT estado_id FROM sv_cfg_estados_gestion WHERE estado_es_final = 0)`);
 
-  const [urgentes, hoyItems, nuevos, completadosHoy] = await Promise.all([
+  const [urgentes, hoyItems, nuevos, completadosHoy, contratosMes] = await Promise.all([
     SvProspecto.findAll({
       where: {
         ...baseWhere,
@@ -189,15 +202,29 @@ async function panelDia({ scope, fecha, areaId, grupoId, subproceso }) {
         gest_fecha_hora: { [Op.gte]: diaStart, [Op.lte]: diaEnd }
       },
       include: [
-        { model: SvProspecto, as: 'prospecto', include: [{ model: SvPersona, as: 'persona' }] },
+        {
+          model: SvProspecto, as: 'prospecto', where: delPanel, required: true,
+          include: [
+            { model: SvPersona, as: 'persona' },
+            { model: SvUsuario, as: 'asesor', attributes: ['usr_id', 'usr_nombre', 'usr_apellido'] }
+          ]
+        },
         { model: SvResultado, as: 'resultado' }
       ],
       order: [['gest_fecha_hora', 'DESC']],
       limit: 50
+    }),
+    // Contratos del mes con el mismo filtro de las listas (spec 2026-12-14).
+    ventas.contratosDeProspectos({
+      ...mesDe(hoy),
+      areaId:     baseWhere.prosp_area_id,
+      grupoId:    baseWhere.prosp_grupo_id,
+      asesorId:   baseWhere.prosp_asesor_id,
+      subproceso: baseWhere.prosp_subproceso
     })
   ]);
 
-  return { urgentes, hoy: hoyItems, nuevos, completados_hoy: completadosHoy, fecha: hoy };
+  return { urgentes, hoy: hoyItems, nuevos, completados_hoy: completadosHoy, contratos_mes: contratosMes, fecha: hoy };
 }
 
 // Conteo de eventos por día del mes (para colorear dots del MiniCalendar)

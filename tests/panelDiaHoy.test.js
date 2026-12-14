@@ -4,7 +4,7 @@ jest.mock('../src/sv/models', () => ({
   SvProspectoProducto: {}, SvProducto: {}, SvPersona: {}, SvUsuario: {}, SvEstado: {},
   SvFuente: {}, SvPunto: {}, SvLista: {}, SvResultado: {}, SvEmpresa: {}
 }));
-jest.mock('../src/sv/services/ventas.service', () => ({}));
+jest.mock('../src/sv/services/ventas.service', () => ({ contratosDeProspectos: jest.fn(async () => 0) }));
 
 const { Op } = require('sequelize');
 const { SvProspecto, SvGestion } = require('../src/sv/models');
