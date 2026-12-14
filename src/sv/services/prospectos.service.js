@@ -9,6 +9,7 @@ const {
 } = require('../models');
 const { aISO, hoyISO, rangoDia } = require('../utils/fechas');
 const ventas = require('./ventas.service');
+const logger = require('../../utils/logger');
 const { registrarCambios, textoProductos } = require('./cambiosDatos.service');
 const { AREAS } = require('../config/constants');
 const { ESTADO_DESCARTADO } = require('../utils/motivosNoCompra');
@@ -145,6 +146,24 @@ function mesDe(dia) {
   return { desde: `${anio}-${mm}-01`, hasta: `${anio}-${mm}-${String(ultimo).padStart(2, '0')}` };
 }
 
+// Contratos del mes con el mismo filtro de las listas (spec 2026-12-14). El asesor y el agente
+// SVC ven los suyos en su reporte personal, así que para ellos no se cuentan (null). Si el
+// conteo falla, el panel sale igual con null: la tarjeta muestra 0 y el error queda en el log.
+async function contratosDelMes(scope, baseWhere, hoy) {
+  if (scope?.asesorId) return null;
+  try {
+    return await ventas.contratosDeProspectos({
+      ...mesDe(hoy),
+      areaId:     baseWhere.prosp_area_id,
+      grupoId:    baseWhere.prosp_grupo_id,
+      subproceso: baseWhere.prosp_subproceso
+    });
+  } catch (e) {
+    logger.error(`[panelDia] no se pudieron contar los contratos del mes: ${e.message}`);
+    return null;
+  }
+}
+
 // Panel del día: 4 listas y los contratos del mes, en paralelo
 async function panelDia({ scope, fecha, areaId, grupoId, subproceso }) {
   const hoy = aISO(fecha) || hoyISO();
@@ -214,14 +233,7 @@ async function panelDia({ scope, fecha, areaId, grupoId, subproceso }) {
       order: [['gest_fecha_hora', 'DESC']],
       limit: 50
     }),
-    // Contratos del mes con el mismo filtro de las listas (spec 2026-12-14).
-    ventas.contratosDeProspectos({
-      ...mesDe(hoy),
-      areaId:     baseWhere.prosp_area_id,
-      grupoId:    baseWhere.prosp_grupo_id,
-      asesorId:   baseWhere.prosp_asesor_id,
-      subproceso: baseWhere.prosp_subproceso
-    })
+    contratosDelMes(scope, baseWhere, hoy)
   ]);
 
   return { urgentes, hoy: hoyItems, nuevos, completados_hoy: completadosHoy, contratos_mes: contratosMes, fecha: hoy };

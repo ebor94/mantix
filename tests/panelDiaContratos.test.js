@@ -5,9 +5,11 @@ jest.mock('../src/sv/models', () => ({
   SvFuente: {}, SvPunto: {}, SvLista: {}, SvResultado: {}, SvEmpresa: {}
 }));
 jest.mock('../src/sv/services/ventas.service', () => ({ contratosDeProspectos: jest.fn() }));
+jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const M = require('../src/sv/models');
 const ventas = require('../src/sv/services/ventas.service');
+const logger = require('../src/utils/logger');
 const { panelDia } = require('../src/sv/services/prospectos.service');
 
 beforeEach(() => {
@@ -43,11 +45,20 @@ describe('panelDia: contratos_mes', () => {
     expect(pedidoContratos()).toEqual({ desde: '2026-11-01', hasta: '2026-11-30', grupoId: 2 });
   });
 
-  test('con alcance de asesor cuenta solo sus prospectos', async () => {
-    await panelDia({ scope: { areaId: 1, grupoId: 2, asesorId: 9 }, areaId: '1', grupoId: '2' });
-    expect(pedidoContratos()).toEqual({
-      desde: '2026-11-01', hasta: '2026-11-30', areaId: 1, grupoId: 2, asesorId: 9
-    });
+  test('con alcance de asesor no cuenta: el asesor ve los suyos en su reporte personal', async () => {
+    const r = await panelDia({ scope: { areaId: 1, grupoId: 2, asesorId: 9 }, areaId: '1', grupoId: '2' });
+    expect(ventas.contratosDeProspectos).not.toHaveBeenCalled();
+    expect(r.contratos_mes).toBeNull();
+  });
+
+  test('si el conteo falla, el panel sale con sus listas, contratos_mes en null y el error en el log', async () => {
+    const lista = [{ prosp_id: 5 }];
+    M.SvProspecto.findAll.mockResolvedValue(lista);
+    ventas.contratosDeProspectos.mockRejectedValue(new Error('Lock wait timeout exceeded'));
+    const r = await panelDia({ scope: { crossArea: true }, areaId: '1', grupoId: '2' });
+    expect(r.contratos_mes).toBeNull();
+    expect(r.urgentes).toBe(lista);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Lock wait timeout exceeded'));
   });
 });
 
