@@ -369,3 +369,54 @@ describe('metricasPorAsesor', () => {
     expect(M.sequelize.query).not.toHaveBeenCalled();
   });
 });
+
+describe('contratosDeProspectos', () => {
+  const FILTROS = [
+    'p.prosp_area_id IN (:areaId)', 'p.prosp_grupo_id IN (:grupoId)',
+    'p.prosp_asesor_id = :asesorId', 'p.prosp_subproceso = :subproceso'
+  ];
+  const veces = (texto, pedazo) => texto.split(pedazo).length - 1;
+
+  test('cuenta con el filtro del prospecto en las ventas y en los cierres sin venta', async () => {
+    M.sequelize.query.mockResolvedValue([{ contratos: '7' }]);
+    const r = await ventas.contratosDeProspectos({
+      desde: '2026-12-01', hasta: '2026-12-31', areaId: 1, grupoId: 2, asesorId: 9, subproceso: 'nuevo'
+    });
+    expect(r).toBe(7);
+    const [sql, opts] = M.sequelize.query.mock.calls[0];
+    expect(opts.replacements).toEqual({
+      desde: '2026-12-01', hasta: '2026-12-31', inicio: '2026-12-01 00:00:00', fin: '2026-12-31 23:59:59',
+      areaId: 1, grupoId: 2, asesorId: 9, subproceso: 'nuevo'
+    });
+    for (const f of FILTROS) expect(veces(sql, f)).toBe(2);
+  });
+
+  test('sigue la regla de metricasPorAsesor y no mira si el prospecto está activo', async () => {
+    M.sequelize.query.mockResolvedValue([{ contratos: 0 }]);
+    await ventas.contratosDeProspectos({ desde: '2026-12-01', hasta: '2026-12-31' });
+    const [sql, opts] = M.sequelize.query.mock.calls[0];
+    expect(sql).toContain('v.venta_anulada = 0 AND v.venta_fecha BETWEEN :desde AND :hasta');
+    expect(sql).toContain('e.estado_es_ganado = 1');
+    expect(sql).toContain('COUNT(DISTINCT g.gest_prosp_id, DATE(g.gest_fecha_hora))');
+    expect(sql).toContain('g.gest_fecha_hora BETWEEN :inicio AND :fin');
+    expect(sql).toContain('NOT EXISTS (SELECT 1 FROM sv_crm_ventas v WHERE v.venta_gest_id = g.gest_id)');
+    expect(sql).not.toContain('prosp_activo');
+    for (const f of FILTROS) expect(sql).not.toContain(f);
+    expect(opts.replacements).toEqual({
+      desde: '2026-12-01', hasta: '2026-12-31', inicio: '2026-12-01 00:00:00', fin: '2026-12-31 23:59:59'
+    });
+  });
+
+  test('acepta una lista de áreas o de grupos', async () => {
+    M.sequelize.query.mockResolvedValue([{ contratos: '3' }]);
+    await ventas.contratosDeProspectos({ desde: '2026-12-01', hasta: '2026-12-31', areaId: [1, 4], grupoId: [2, 5] });
+    const opts = M.sequelize.query.mock.calls[0][1];
+    expect(opts.replacements.areaId).toEqual([1, 4]);
+    expect(opts.replacements.grupoId).toEqual([2, 5]);
+  });
+
+  test('sin filas devuelve 0', async () => {
+    M.sequelize.query.mockResolvedValue([]);
+    expect(await ventas.contratosDeProspectos({ desde: '2026-12-01', hasta: '2026-12-31' })).toBe(0);
+  });
+});

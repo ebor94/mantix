@@ -257,7 +257,39 @@ async function metricasPorAsesor(asesorIds, desde, hasta) {
   return new Map(filas.map((f) => [Number(f.asesor), { contratos: Number(f.contratos), valor: Number(f.valor) }]));
 }
 
+/**
+ * Contratos entre dos días (YYYY-MM-DD, ambos incluidos) de los prospectos que pasan el filtro.
+ * Misma regla de metricasPorAsesor: ventas activas, más los cierres ganados sin venta (uno por
+ * prospecto y día). El filtro va sobre el prospecto de la venta o de la gestión y no mira
+ * prosp_activo. areaId y grupoId aceptan un id o una lista.
+ */
+async function contratosDeProspectos({ desde, hasta, areaId, grupoId, asesorId, subproceso }) {
+  const replacements = { desde, hasta, inicio: `${desde} 00:00:00`, fin: `${hasta} 23:59:59` };
+  const filtros = [];
+  if (areaId != null)     { filtros.push('p.prosp_area_id IN (:areaId)');     replacements.areaId = areaId; }
+  if (grupoId != null)    { filtros.push('p.prosp_grupo_id IN (:grupoId)');   replacements.grupoId = grupoId; }
+  if (asesorId != null)   { filtros.push('p.prosp_asesor_id = :asesorId');    replacements.asesorId = asesorId; }
+  if (subproceso != null) { filtros.push('p.prosp_subproceso = :subproceso'); replacements.subproceso = subproceso; }
+  const delProspecto = filtros.map((f) => `\n         AND ${f}`).join('');
+  const [fila] = await sequelize.query(`
+    SELECT
+      (SELECT COUNT(*)
+         FROM sv_crm_ventas v
+         JOIN sv_crm_prospectos p ON p.prosp_id = v.venta_prosp_id
+        WHERE v.venta_anulada = 0 AND v.venta_fecha BETWEEN :desde AND :hasta${delProspecto})
+    + (SELECT COUNT(DISTINCT g.gest_prosp_id, DATE(g.gest_fecha_hora))
+         FROM sv_crm_gestiones g
+         JOIN sv_cfg_estados_gestion e ON e.estado_id = g.gest_estado_nuevo_id AND e.estado_es_ganado = 1
+         JOIN sv_crm_prospectos p ON p.prosp_id = g.gest_prosp_id
+        WHERE g.gest_fecha_hora BETWEEN :inicio AND :fin${delProspecto}
+          AND NOT EXISTS (SELECT 1 FROM sv_crm_ventas v WHERE v.venta_gest_id = g.gest_id)) AS contratos`, {
+    replacements,
+    type: QueryTypes.SELECT
+  });
+  return Number(fila?.contratos || 0);
+}
+
 module.exports = {
   areaRegistraVentas, errorYaRegistrada, yaRegistrada, registrarAlCerrar,
-  listarDeProspecto, obtener, corregir, anular, metricasPorAsesor
+  listarDeProspecto, obtener, corregir, anular, metricasPorAsesor, contratosDeProspectos
 };
