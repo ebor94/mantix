@@ -112,15 +112,22 @@ const NULLABLE_FIELDS = [
   'canal', 'producto', 'grupo', 'asistenciaFueraDeCasa',
   'celular2', 'email', 'barrio', 'nit', 'nombreEmpresa', 'unidadNegocio', 'planVeolia',
   'actividadEconomica', 'ocupacion', 'codigoCiiu',
-  'origenRecursos', 'esPep', 'pepVinculoFamiliar', 'pepNombre', 'pepCargo', 'pepEntidad',
+  'origenRecursos', 'pepNombre', 'pepCargo', 'pepEntidad',
   'usuarioCens', 'cicloEstrato', 'relacionPredio', 'observaciones',
   'referenciaPago1', 'referenciaPago2', 'referenciaPago3', 'formaPago',
   'fechaPagoTentativa', 'contratoCompetencia'
 ]
+// esPep / pepVinculoFamiliar son columnas NOT NULL DEFAULT 'NO'. NO van en
+// NULLABLE_FIELDS (un '' → null rompería el INSERT). Se normalizan a 'NO' cuando
+// llegan vacíos, nulos o con un valor distinto de 'SI'.
+const PEP_SI_NO_FIELDS = ['esPep', 'pepVinculoFamiliar']
 function nullifyEmpty(obj) {
   const result = { ...obj }
   for (const field of NULLABLE_FIELDS) {
     if (result[field] === '') result[field] = null
+  }
+  for (const field of PEP_SI_NO_FIELDS) {
+    result[field] = String(result[field] || '').toUpperCase() === 'SI' ? 'SI' : 'NO'
   }
   return result
 }
