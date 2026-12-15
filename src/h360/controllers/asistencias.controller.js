@@ -266,7 +266,15 @@ async function tieneVelacion(asistenciaId) {
 }
 
 /**
- * El pedazo de WHERE que decide si un evento de portería es de esta asistencia.
+ * El pedazo de WHERE que decide si un evento de portería es de esta asistencia
+ * —es decir: si EL SER QUERIDO DE ESTE CASO IBA EN ESE VEHÍCULO—.
+ *
+ * Esa es la pregunta que responde, y conviene tenerla clara porque NO es la
+ * misma que «¿este movimiento es del caso?». Un vehículo que sale a la misa de
+ * las exequias también es un movimiento del caso, pero el Ser Querido ya no
+ * está en el laboratorio: para eso está EVENTO_ES_DEL_CASO, acá abajo, que
+ * amplía este fragmento sin reemplazarlo. Los dos conviven a propósito y la
+ * diferencia está medida contra producción (ver el comentario de allá).
  *
  * Portería puede registrar UN solo evento para varios Seres Queridos —un
  * vehículo que trae dos— y es una función deliberada de ese módulo:
@@ -279,10 +287,11 @@ async function tieneVelacion(asistenciaId) {
  * llegada que portería ya registró. Bloqueo sin salida.
  *
  * Por eso el fragmento vive en UNA constante y lo usan los tres lugares que
- * leen `por_eventos` (el portón, /ingreso-porteria y /eventos-porteria): si
- * uno reconociera el JSON y otro no, la pantalla diría «falta el ingreso» y
- * apagaría el botón sobre un caso que el backend sí deja pasar —se cambiaría
- * un bloqueo por otro—. Teniéndolo acá no se pueden separar por descuido.
+ * leen `por_eventos` (el portón, /ingreso-porteria y /eventos-porteria, este
+ * último a través de EVENTO_ES_DEL_CASO): si uno reconociera el JSON y otro
+ * no, la pantalla diría «falta el ingreso» y apagaría el botón sobre un caso
+ * que el backend sí deja pasar —se cambiaría un bloqueo por otro—. Teniéndolo
+ * acá no se pueden separar por descuido.
  *
  * Se usa JSON_TABLE dentro de un EXISTS, y no
  * `JSON_CONTAINS(referencia_snapshot->'$.asistencias[*].id', CAST(? AS JSON))`,
@@ -313,6 +322,82 @@ const EVENTO_ES_DE_LA_ASISTENCIA = `(e.asistencia_id = ?
                                      FROM JSON_TABLE(e.referencia_snapshot, '$.asistencias[*]'
                                             COLUMNS (asistencia_id BIGINT PATH '$.id')) ja
                                     WHERE ja.asistencia_id = ?))`
+
+/**
+ * El pedazo de WHERE que decide si un evento de portería es UN MOVIMIENTO DE
+ * ESTE CASO, que es una pregunta más ancha que la de arriba.
+ *
+ * Amplía EVENTO_ES_DE_LA_ASISTENCIA —no lo reemplaza, lo envuelve— con la
+ * tercera forma en que portería ata un evento a un caso: por la exequia.
+ * Cuando el motivo es EXEQUIAS, su resolutor de referencia llena `exequia_id`
+ * y deja `asistencia_id` en NULL (es textual en
+ * `src/porteria/services/detalleEvento.js`, caso 'EXEQUIA': parte de
+ * SIN_REFERENCIA, que trae `asistencia_id: null`, y solo escribe `exequia_id`).
+ * Y la exequia sí sabe de quién es: `exequias.asistencia_id`.
+ *
+ * Lo que costaba no mirar ahí, medido hoy contra producción:
+ *
+ *   motivo                      solo asist.  solo exequia  ambos  total
+ *   EXEQUIAS                              0           181      2    183
+ *   SERES_QUERIDOS                      196             0      0    196
+ *   TRASLADO_SERES_QUERIDOS             108             0      0    108
+ *   SERES_QUERIDOS_TERCERIZADA           45             0      0     45
+ *
+ * O sea: 181 eventos de exequias —los movimientos del vehículo del sepelio, lo
+ * más pertinente del F-90— no se veían NUNCA desde el caso. Son 124 salidas y
+ * 57 ingresos sobre 114 exequias. El caso raro son 2 eventos (916 y 929, los
+ * dos de la asistencia 612) que traen los DOS campos; se verificó que ahí la
+ * exequia pertenece a la misma asistencia, así que las dos ramas apuntan al
+ * mismo caso y no hay contradicción.
+ *
+ * El OR no duplica filas: las tres ramas son predicados del WHERE (dos EXISTS,
+ * que son semi-joins), no JOINs, así que un evento que cumpla las tres sale una
+ * sola vez. Verificado contra producción con la asistencia 612: el evento 916
+ * aparece UNA vez aunque lo aten `asistencia_id` y `exequia_id` a la vez.
+ *
+ * NO se filtra por `x.estado`. Una exequia cancelada igual tuvo movimientos
+ * registrados, y esconderlos sería borrar de la vista un vehículo que de verdad
+ * salió. Hoy no cambia nada —las 114 exequias con eventos están PROGRAMADA, y
+ * de las 20 CANCELADA ninguna tiene evento—, pero el día que se cancele una ya
+ * usada el F-90 tiene que seguir mostrando lo que ocurrió.
+ *
+ * Límite conocido que esto NO arregla: 5 eventos (677, 679, 680 con
+ * `exequia_id` 533, y 989, 998 con 570) apuntan a exequias que ya no existen en
+ * `exequias`. El EXISTS no los encuentra y siguen sin verse desde ningún caso.
+ * No se inventa un vínculo para ellos: sin la fila de `exequias` no hay forma
+ * de saber de qué asistencia eran.
+ *
+ * **Por qué esto NO se metió dentro de EVENTO_ES_DE_LA_ASISTENCIA**, que es lo
+ * que parecería más limpio: porque esa constante la usan además el portón de
+ * PRESERVACION (tieneIngresoPorteria) y el renglón «Ingreso Ser Querido» del
+ * F-01 (ingresoPorteria), y para ellos la ampliación es FALSA. Un INGRESO
+ * atado a una exequia es el carro fúnebre volviendo del cementerio, no el Ser
+ * Querido llegando al laboratorio. Medido: hay 55 ingresos atados solo a una
+ * exequia, repartidos en 52 asistencias, y de esas 52 hay 8 que hoy NO tienen
+ * ningún ingreso propio —en esas 8 el portón se abriría con el regreso del
+ * sepelio y el caso pasaría a PRESERVACION sin que conste nunca a qué hora
+ * llegó el Ser Querido, que es exactamente el eslabón que el portón existe para
+ * no perder—. Esas 8 son las asistencias 504, 509, 513, 525, 531, 532, 540 y
+ * 543. En las otras 44 el ingreso real es más antiguo (verificado: no
+ * hay ni un caso donde el ingreso de exequia sea anterior), así que la hora del
+ * F-01 no cambiaría, pero el conteo `ingresos` sí: las 44 empezarían a mostrar
+ * la advertencia de «más de un ingreso» por un evento que no es un ingreso del
+ * Ser Querido, y esa advertencia dejaría de significar algo justo donde hace
+ * falta. Por eso son dos constantes y no una, y por eso la de arriba se dejó
+ * intacta: la ampliación por exequia vale SOLO para el bloque del F-90.
+ *
+ * Lleva TRES parámetros, el mismo id de asistencia en los tres, siempre
+ * parametrizado y nunca interpolado. El fragmento de arriba va PRIMERO, así que
+ * el orden es el suyo (asistencia_id, lista del JSON) y después la exequia.
+ *
+ * Acá solo se LEE `por_eventos`, del módulo de Portería: ni se escribe ni se
+ * toca su esquema. `exequias` sí es tabla de H360, y también solo se lee.
+ */
+const EVENTO_ES_DEL_CASO = `(${EVENTO_ES_DE_LA_ASISTENCIA}
+                         OR EXISTS(SELECT 1
+                                     FROM exequias x
+                                    WHERE x.id = e.exequia_id
+                                      AND x.asistencia_id = ?))`
 
 /**
  * ¿Portería registró el ingreso del Ser Querido?
@@ -348,6 +433,16 @@ const EVENTO_ES_DE_LA_ASISTENCIA = `(e.asistencia_id = ?
  * que le pedía a portería registrar una llegada que ya estaba registrada. Los
  * tres lugares que leen `por_eventos` comparten el mismo fragmento, así que el
  * portón y el renglón del F-01 siguen diciendo lo mismo.
+ *
+ * USA EVENTO_ES_DE_LA_ASISTENCIA Y NO EVENTO_ES_DEL_CASO, a propósito. El F-90
+ * amplió su match para ver también los eventos atados por `exequia_id`; acá esa
+ * ampliación sería FALSA y hay que no caer en unificarlas «para que las tres
+ * consultas queden iguales». Un INGRESO atado a una exequia es el carro fúnebre
+ * volviendo del cementerio, no el Ser Querido llegando al laboratorio. Medido:
+ * 55 ingresos atados solo a una exequia en 52 asistencias, y en 8 de esas 52 no
+ * hay ningún ingreso propio: ahí este portón se abriría con el regreso del
+ * sepelio y el caso pasaría a PRESERVACION sin que quede nunca a qué hora llegó
+ * el Ser Querido —el eslabón que este portón existe para no perder—.
  *
  * Medido contra producción: portería empezó a registrar alrededor del 25-26 de
  * noviembre de 2026 —antes de eso ningún caso tiene evento— y desde entonces 29
@@ -757,6 +852,15 @@ async function nombreDePortero(sam) {
  *   llegó en un vehículo compartido y quedó en `$.asistencias[].id` en vez de
  *   en `asistencia_id`. Sin eso el renglón no aparecía y la familia del segundo
  *   Ser Querido se quedaba sin la hora de llegada.
+ *   Y NO con EVENTO_ES_DEL_CASO, que es el del F-90 y además mira `exequia_id`:
+ *   acá ese match sería falso, porque un INGRESO de exequia es el carro fúnebre
+ *   volviendo del cementerio y no la llegada del Ser Querido. Medido: la hora
+ *   mostrada no cambiaría —en las 44 asistencias que tienen los dos, el ingreso
+ *   real siempre es más antiguo y el ORDER BY ... ASC LIMIT 1 lo elige—, pero
+ *   el conteo `ingresos` sí: esas 44 empezarían a mostrar la advertencia de
+ *   «más de un ingreso» por un evento que no es un ingreso del Ser Querido, y
+ *   la advertencia dejaría de significar algo justo donde hace falta. El
+ *   razonamiento completo, con los números, está en EVENTO_ES_DEL_CASO.
  * - `compartido` dice si ese evento trajo a más de un Ser Querido. Es para que
  *   nadie se extrañe de ver un vehículo que además trajo a alguien más, ni
  *   salga a buscar un registro «que falta». Va envuelto en COALESCE porque
@@ -888,19 +992,40 @@ async function ingresoPorteria(req, res, next) {
  *   el orden en que ocurrieron: el movimiento más antiguo arriba. En el caso
  *   599 eso deja los tres eventos en su secuencia real —salida de la recogida,
  *   regreso con el Ser Querido, y el traslado del proveedor al día siguiente—.
- * - El evento se reconoce con EVENTO_ES_DE_LA_ASISTENCIA, el mismo fragmento
- *   del portón y de /ingreso-porteria: entran también los del Ser Querido que
- *   viajó en un vehículo compartido y quedó en `$.asistencias[].id` en vez de
- *   en `asistencia_id`. Sin eso su F-90 salía sin el bloque de portería: el
- *   vehículo que lo movió existe y está registrado, pero su caso no lo veía.
+ * - El evento se reconoce con EVENTO_ES_DEL_CASO, que envuelve el fragmento
+ *   EVENTO_ES_DE_LA_ASISTENCIA del portón y de /ingreso-porteria y le suma la
+ *   atadura por exequia. Son las TRES formas en que portería ata un evento a un
+ *   caso, y hacían falta las tres:
+ *     · `asistencia_id`, lo normal;
+ *     · la lista `$.asistencias[].id` del snapshot, para el Ser Querido que
+ *       viajó en un vehículo compartido y no quedó de primero —sin eso su F-90
+ *       salía sin el bloque: el vehículo que lo movió existe y está registrado,
+ *       pero su caso no lo veía—;
+ *     · `exequia_id` contra `exequias.asistencia_id`, para los eventos de
+ *       motivo EXEQUIAS, que portería ata a la exequia y deja con
+ *       `asistencia_id` en NULL. Medido hoy: 181 de los 183 eventos de exequias
+ *       están así, 124 salidas y 57 ingresos sobre 114 exequias, y NINGUNO se
+ *       veía desde el F-90 —justo los movimientos del vehículo del sepelio, lo
+ *       más pertinente de esta pestaña—. Solo 2 traen los dos campos.
+ *   Por qué esa tercera rama NO se metió dentro de EVENTO_ES_DE_LA_ASISTENCIA,
+ *   que es lo que usan el portón de PRESERVACION y el renglón del F-01: está
+ *   explicado con los números en el comentario de EVENTO_ES_DEL_CASO. En corto:
+ *   un INGRESO de exequia es el carro fúnebre volviendo del cementerio, no el
+ *   Ser Querido llegando al laboratorio, y en 8 asistencias abriría el portón
+ *   con el evento equivocado.
  * - `anulado = 0`: un evento anulado no ocurrió. Mostrarlo sería contarle a la
  *   familia un movimiento que portería ya corrigió. La vista
  *   `v_por_movimientos` del propio módulo filtra igual, pero no sirve acá: no
  *   expone `asistencia_id`.
- * - NO se agrupa por exequia. `por_eventos.exequia_id` existe pero nunca se
- *   llena, así que no hay forma de decir a qué exequia pertenece cada
- *   movimiento. Colgarlos de cada tarjeta de exequia sería inventar un
- *   vínculo; van como registro del caso, en su propio bloque.
+ * - Se DEVUELVE `exequia_id` y no se agrupa acá. El agrupado lo hace la
+ *   pantalla: los eventos que traen `exequia_id` se pintan dentro de la tarjeta
+ *   de su exequia y los que no —los 334 de recogida y traslado, que no tienen
+ *   exequia— se quedan en el bloque cronológico. Agrupar en SQL obligaría a
+ *   devolver dos listas o un objeto con llaves, y la pantalla tendría que
+ *   rearmar el orden igual; una lista plana con el id adentro deja que cada
+ *   bloque filtre lo suyo y conserva el orden en una sola pasada.
+ *   (Esto corrige lo que decía antes este comentario: `exequia_id` SÍ se llena,
+ *   y en 181 eventos es la ÚNICA atadura que tienen.)
  * - No se devuelve `referencia_texto`: es una columna que el módulo de
  *   portería no llena. Pedirla solo daría una columna de guiones.
  * - `registrado_at` se formatea en SQL. Es un DATETIME y el pool no usa
@@ -929,12 +1054,14 @@ async function eventosPorteria(req, res, next) {
               e.inconsistencia_tipo,
               m.codigo AS motivo_codigo,
               m.nombre AS motivo_nombre,
+              e.exequia_id,
               JSON_UNQUOTE(JSON_EXTRACT(e.referencia_snapshot, '$.destino')) AS destino
          FROM por_eventos e
          JOIN por_motivos m ON m.id = e.motivo_id
-        WHERE ${EVENTO_ES_DE_LA_ASISTENCIA}
+        WHERE ${EVENTO_ES_DEL_CASO}
           AND e.anulado = 0
-        ORDER BY e.registrado_at ASC, e.id ASC`, [req.params.id, req.params.id])
+        ORDER BY e.registrado_at ASC, e.id ASC`,
+      [req.params.id, req.params.id, req.params.id])
 
     // Muchos casos no tienen ningún evento de portería: el módulo es nuevo y
     // no todo caso mueve vehículo. No es un error, se responde la lista vacía
@@ -959,6 +1086,15 @@ async function eventosPorteria(req, res, next) {
         inconsistencia_tipo: f.inconsistencia_tipo,
         motivo_codigo:       f.motivo_codigo,
         motivo_nombre:       f.motivo_nombre,
+        // De qué exequia es el movimiento, cuando portería lo ató a una. Es lo
+        // que le permite al F-90 colgar el movimiento de la tarjeta de SU
+        // exequia en vez de dejarlo en el montón cronológico: un caso con dos
+        // exequias tiene dos salidas del carro fúnebre y, sin este dato, no hay
+        // cómo saber cuál fue a cuál. Viaja como número para que la pantalla
+        // pueda compararlo con el id de la tarjeta sin convertir nada, y en
+        // NULL en los 334 eventos de recogida y traslado, que no tienen
+        // exequia y se quedan en el bloque cronológico.
+        exequia_id:          f.exequia_id == null ? null : Number(f.exequia_id),
         // JSON_UNQUOTE de un null de JSON devuelve la CADENA 'null', no NULL.
         // Hoy no pasa (medido: la clave `destino` viene en los 60 traslados y
         // falta en los otros 183 eventos, y una clave ausente sí da NULL),

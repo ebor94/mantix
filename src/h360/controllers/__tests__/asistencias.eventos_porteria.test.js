@@ -9,6 +9,15 @@
 // la salida de la recogida y no el traslado al destino final, que lo hizo un
 // proveedor y es justo lo que la familia pregunta.
 //
+// La segunda regresión, de la misma familia: que el match reconozca los
+// eventos que portería ata por `exequia_id` dejando `asistencia_id` en NULL.
+// Medido, 181 de los 183 eventos de motivo EXEQUIAS están así y no se veían
+// NUNCA desde el F-90 —los movimientos del vehículo del sepelio, lo más
+// pertinente de la pestaña—. Y, pegado a eso, lo más delicado: que ampliar el
+// F-90 NO haya ampliado de paso el portón de PRESERVACION ni el renglón del
+// F-01, que comparten el fragmento base. Un INGRESO de exequia es el carro
+// fúnebre volviendo del cementerio, no el Ser Querido llegando al laboratorio.
+//
 // Y lo que ya estaba y sigue valiendo: que es una lista en el orden en que los
 // movimientos ocurrieron, que la hora no se corra al salir (el pool no usa
 // dateStrings y un DATETIME suelto se serializa en UTC), que un evento anulado
@@ -52,6 +61,10 @@ function evento(extra = {}) {
     inconsistencia_tipo: null,
     motivo_codigo:    'SERES_QUERIDOS',
     motivo_nombre:    'Seres queridos',
+    // NULL por defecto porque el evento más común no tiene exequia: medido,
+    // 334 de los 517 eventos de caso son recogida o traslado y van con
+    // `exequia_id` en NULL. Los que SÍ la traen son los 183 de motivo EXEQUIAS.
+    exequia_id:       null,
     destino:          null,
     ...extra,
   };
@@ -144,6 +157,7 @@ describe('eventosPorteria', () => {
         inconsistencia_tipo: null,
         motivo_codigo:     'SERES_QUERIDOS',
         motivo_nombre:     'Seres queridos',
+        exequia_id:        null,
         destino:           null,
       }],
     });
@@ -298,9 +312,9 @@ describe('eventosPorteria', () => {
 
     const [sql, params] = db.query.mock.calls[1];
     expect(sql).toMatch(/e\.anulado = 0/);
-    // Dos placeholders, el mismo id: uno para `asistencia_id` y otro para la
-    // lista del JSON de un registro compartido.
-    expect(params).toEqual(['351', '351']);
+    // Tres placeholders, el mismo id: `asistencia_id`, la lista del JSON de un
+    // registro compartido, y la exequia del caso.
+    expect(params).toEqual(['351', '351', '351']);
     // Con su único evento anulado, el caso queda sin nada que mostrar.
     expect(res.cuerpo).toEqual({ eventos: [] });
   });
@@ -329,19 +343,27 @@ describe('eventosPorteria', () => {
     expect(sql).not.toMatch(/motivo_id\s*=\s*\?/);
   });
 
-  // exequia_id está en NULL en todos los eventos: no hay con qué emparejar un
-  // movimiento a una exequia. Si alguna vez se agrupara por ahí, todos caerían
-  // en el mismo montón «sin exequia» o se inventaría un vínculo que no existe.
-  test('no se agrupa ni se filtra por exequia', async () => {
+  // El agrupado por exequia lo hace la PANTALLA, con el `exequia_id` que esta
+  // consulta devuelve. Acá sale una lista plana y en orden: agrupar en SQL
+  // obligaría a devolver dos listas o un objeto con llaves, y el bloque
+  // cronológico tendría que rearmar el orden igual.
+  //
+  // (Esta prueba antes afirmaba lo contrario —«no se agrupa ni se filtra por
+  // exequia», con un `expect(sql).not.toMatch(/exequia_id/)`— sobre la premisa
+  // de que `exequia_id` nunca se llenaba. Era falsa: se llena, y en 181 eventos
+  // es la ÚNICA atadura al caso.)
+  test('no se agrupa en SQL: lista plana con el exequia_id adentro', async () => {
     db.query
       .mockResolvedValueOnce([[{ id: 351 }]])
       .mockResolvedValueOnce([[evento()]]);
     buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
-    await eventosPorteria({ params: { id: '351' } }, resFalso(), e => { throw e });
+    const res = resFalso();
+    await eventosPorteria({ params: { id: '351' } }, res, e => { throw e });
 
     const [sql] = db.query.mock.calls[1];
-    expect(sql).not.toMatch(/exequia_id/);
+    expect(sql).toMatch(/e\.exequia_id,/);
     expect(sql).not.toMatch(/GROUP BY/);
+    expect(Array.isArray(res.cuerpo.eventos)).toBe(true);
   });
 
   // No se usa la vista v_por_movimientos del módulo de portería (que ya filtra
@@ -508,7 +530,7 @@ describe('eventosPorteria', () => {
       resFalso(), e => { throw e });
 
     expect(db.query.mock.calls[0][1]).toEqual(['351']);
-    expect(db.query.mock.calls[1][1]).toEqual(['351', '351']);
+    expect(db.query.mock.calls[1][1]).toEqual(['351', '351', '351']);
     // Y el id va como parámetro, no interpolado en el SQL.
     expect(db.query.mock.calls[1][0]).toMatch(/e\.asistencia_id = \?/);
     expect(db.query.mock.calls[1][0]).not.toMatch(/351/);
@@ -575,7 +597,7 @@ describe('eventosPorteria', () => {
       expect(sql).toMatch(/COLUMNS \(asistencia_id BIGINT PATH '\$\.id'\)/);
       expect(sql).not.toMatch(/JSON_CONTAINS/);
       expect(sql).not.toMatch(/351/);
-      expect(params).toEqual(['351', '351']);
+      expect(params).toEqual(['351', '351', '351']);
       // Y al quitar el filtro de sentido no se perdió el que sí tiene que
       // estar: el de los anulados.
       expect(sql).toMatch(/e\.anulado = 0/);
@@ -658,6 +680,342 @@ describe('eventosPorteria', () => {
       const [sql] = db.query.mock.calls[1];
       expect(sql).toMatch(/OR EXISTS\(SELECT 1/);
       expect(sql).not.toMatch(/WHERE[\s\S]*destino/);
+    });
+  });
+
+  // ── Eventos atados por exequia ──────────────────────────────────────────
+  //
+  // La tercera forma en que portería ata un evento a un caso, y la que faltaba.
+  // Cuando el motivo es EXEQUIAS, su resolutor llena `exequia_id` y deja
+  // `asistencia_id` en NULL (textual en src/porteria/services/detalleEvento.js,
+  // caso 'EXEQUIA'); quien sabe de quién es el caso es `exequias.asistencia_id`.
+  //
+  // Medido contra producción al escribir esto:
+  //
+  //   motivo                      solo asist.  solo exequia  ambos  total
+  //   EXEQUIAS                              0           181      2    183
+  //   SERES_QUERIDOS                      196             0      0    196
+  //   TRASLADO_SERES_QUERIDOS             108             0      0    108
+  //   SERES_QUERIDOS_TERCERIZADA           45             0      0     45
+  //
+  // 181 eventos de exequias —124 salidas y 57 ingresos sobre 114 exequias— no
+  // se veían NUNCA desde el F-90: justo los movimientos del vehículo del
+  // sepelio, lo más pertinente de la pestaña.
+  describe('eventos atados por exequia', () => {
+    test('el WHERE mira también la exequia del caso, con el id parametrizado', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 639 }]])
+        .mockResolvedValueOnce([[]]);
+      await eventosPorteria({ params: { id: '639' } }, resFalso(), e => { throw e });
+
+      const [sql, params] = db.query.mock.calls[1];
+      // La rama nueva: la exequia del evento tiene que ser una exequia de ESTA
+      // asistencia. No `e.exequia_id = ?`, que compararía el id de la exequia
+      // con el de la asistencia y traería los eventos de un caso ajeno.
+      expect(sql).toMatch(/FROM exequias x/);
+      expect(sql).toMatch(/x\.id = e\.exequia_id/);
+      expect(sql).toMatch(/x\.asistencia_id = \?/);
+      // Las tres ataduras conviven: la nueva no reemplazó a ninguna.
+      expect(sql).toMatch(/e\.asistencia_id = \?/);
+      expect(sql).toMatch(/JSON_TABLE\(e\.referencia_snapshot, '\$\.asistencias\[\*\]'/);
+      expect(params).toEqual(['639', '639', '639']);
+      expect(sql).not.toMatch(/639/);
+      // Y los filtros que tienen que seguir estando siguen estando.
+      expect(sql).toMatch(/e\.anulado = 0/);
+      expect(sql).not.toMatch(/e\.sentido\s*=/);
+    });
+
+    // El caso de la tarea: la exequia 587 es de la asistencia 639 y sus dos
+    // eventos (1152 SALIDA y 1153 INGRESO) traen `exequia_id = 587` con
+    // `asistencia_id` en NULL. Antes el F-90 de la 639 no los mostraba.
+    test('encuentra el evento atado SOLO por exequia_id', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 639 }]])
+        .mockResolvedValueOnce([[
+          // Sin `asistencia_id` en la fila a propósito: el SELECT no lo pide,
+          // porque la respuesta no lo usa. Lo que la fila representa es un
+          // evento cuyo `asistencia_id` está en NULL en la base y que llegó
+          // igual, por la rama de exequia del WHERE.
+          evento({
+            registrado_at: '2026-12-15 15:04', sentido: 'SALIDA', placa: 'LVZ087',
+            exequia_id: 587, motivo_codigo: 'EXEQUIAS', motivo_nombre: 'Exequias',
+          }),
+          evento({
+            registrado_at: '2026-12-15 15:17', sentido: 'INGRESO', placa: 'LVZ087',
+            exequia_id: 587, motivo_codigo: 'EXEQUIAS', motivo_nombre: 'Exequias',
+          }),
+        ]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await eventosPorteria({ params: { id: '639' } }, res, e => { throw e });
+
+      expect(res.codigo).toBe(200);
+      expect(res.cuerpo.eventos).toHaveLength(2);
+      expect(res.cuerpo.eventos.map(e => e.exequia_id)).toEqual([587, 587]);
+      expect(res.cuerpo.eventos.map(e => e.sentido)).toEqual(['SALIDA', 'INGRESO']);
+      expect(res.cuerpo.eventos.map(e => e.registrado_at))
+        .toEqual(['2026-12-15 15:04', '2026-12-15 15:17']);
+    });
+
+    // El `exequia_id` es lo que le permite a la pantalla colgar el movimiento de
+    // la tarjeta de SU exequia. Sin él, un caso con dos exequias tiene dos
+    // salidas del carro fúnebre y nada que diga cuál fue a cuál.
+    test('devuelve exequia_id y lo manda como número, no como cadena', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 639 }]])
+        .mockResolvedValueOnce([[evento({ exequia_id: '587' })]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await eventosPorteria({ params: { id: '639' } }, res, e => { throw e });
+
+      // La pantalla lo compara con el id de la tarjeta de exequia: si viajara
+      // como '587' el `===` fallaría y el movimiento caería al bloque
+      // cronológico, que es el bug anterior con otra cara.
+      expect(res.cuerpo.eventos[0].exequia_id).toBe(587);
+      expect(typeof res.cuerpo.eventos[0].exequia_id).toBe('number');
+      expect(db.query.mock.calls[1][0]).toMatch(/e\.exequia_id,/);
+    });
+
+    // Los 334 eventos de recogida y traslado no tienen exequia: su `exequia_id`
+    // viaja NULL y la pantalla los deja en el bloque cronológico.
+    test('el atado solo por asistencia_id sigue entrando, con exequia_id nulo', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 351 }]])
+        .mockResolvedValueOnce([[evento({ motivo_codigo: 'SERES_QUERIDOS' })]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await eventosPorteria({ params: { id: '351' } }, res, e => { throw e });
+
+      expect(res.cuerpo.eventos).toHaveLength(1);
+      expect(res.cuerpo.eventos[0]).toHaveProperty('exequia_id', null);
+      expect(res.cuerpo.eventos[0].motivo_codigo).toBe('SERES_QUERIDOS');
+    });
+
+    // El caso raro, 2 de los 183: el evento 916 de la asistencia 612 trae
+    // `asistencia_id = 612` Y `exequia_id = 558`, y la 558 es exequia de la 612.
+    // Las dos ramas del OR dan verdadero y el evento NO se puede duplicar: son
+    // predicados del WHERE (dos EXISTS, semi-joins), no JOINs. Verificado
+    // también contra producción: la 612 devuelve el 916 una sola vez.
+    test('el que trae los DOS campos aparece una sola vez', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 612 }]])
+        .mockResolvedValueOnce([[
+          evento({
+            registrado_at: '2026-12-10 20:37', sentido: 'INGRESO',
+            exequia_id: null, motivo_codigo: 'SERES_QUERIDOS', motivo_nombre: 'Seres queridos',
+          }),
+          evento({
+            registrado_at: '2026-12-12 08:59', sentido: 'SALIDA',
+            exequia_id: 558, motivo_codigo: 'EXEQUIAS', motivo_nombre: 'Exequias',
+          }),
+        ]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await eventosPorteria({ params: { id: '612' } }, res, e => { throw e });
+
+      expect(res.cuerpo.eventos).toHaveLength(2);
+      expect(res.cuerpo.eventos.map(e => e.exequia_id)).toEqual([null, 558]);
+      // Y no se usó un JOIN contra exequias en el FROM, que es lo que SÍ
+      // duplicaría la fila si una asistencia tuviera dos exequias.
+      const [sql] = db.query.mock.calls[1];
+      expect(sql).not.toMatch(/JOIN exequias/);
+      expect(sql).toMatch(/OR EXISTS\(SELECT 1\s*\n?\s*FROM exequias x/);
+    });
+
+    // Lo que la ampliación NO puede volverse: un colador. El vínculo se exige
+    // contra `exequias.asistencia_id`, así que la exequia de OTRO caso no trae
+    // sus movimientos al F-90 de este. La base no devuelve esas filas; lo que
+    // esta prueba fija es que la condición esté escrita así en el SQL.
+    test('la exequia de OTRA asistencia no entra', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 777 }]])
+        .mockResolvedValueOnce([[]]);
+      const res = resFalso();
+      await eventosPorteria({ params: { id: '777' } }, res, e => { throw e });
+
+      const [sql, params] = db.query.mock.calls[1];
+      // El id de la URL se compara con la ASISTENCIA de la exequia, nunca con
+      // el id de la exequia: `e.exequia_id = ?` suelto sería justo el colador
+      // —la exequia 777 de cualquier otro caso—.
+      expect(sql).toMatch(/x\.id = e\.exequia_id\s*\n?\s*AND x\.asistencia_id = \?/);
+      expect(sql).not.toMatch(/e\.exequia_id = \?/);
+      expect(params).toEqual(['777', '777', '777']);
+      expect(res.cuerpo).toEqual({ eventos: [] });
+      expect(buscarUsuarioPorSam).not.toHaveBeenCalled();
+    });
+
+    // Una exequia cancelada igual tuvo movimientos, y esconderlos sería borrar
+    // de la vista un vehículo que de verdad salió. Hoy no cambia nada (las 114
+    // exequias con eventos están PROGRAMADA y ninguna de las 20 CANCELADA tiene
+    // evento), pero el día que se cancele una ya usada el F-90 tiene que seguir
+    // mostrando lo que ocurrió.
+    test('no se filtra por el estado de la exequia', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 639 }]])
+        .mockResolvedValueOnce([[]]);
+      await eventosPorteria({ params: { id: '639' } }, resFalso(), e => { throw e });
+
+      const [sql] = db.query.mock.calls[1];
+      expect(sql).not.toMatch(/x\.estado/);
+      expect(sql).not.toMatch(/CANCELADA/);
+    });
+
+    // Un evento de exequia anulado tampoco ocurrió: el filtro de anulados es
+    // del evento, no de la rama, y vale igual para la atadura nueva.
+    test('un evento de exequia anulado se excluye igual', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 639 }]])
+        .mockResolvedValueOnce([[]]);
+      const res = resFalso();
+      await eventosPorteria({ params: { id: '639' } }, res, e => { throw e });
+
+      const [sql] = db.query.mock.calls[1];
+      // El AND del anulado va FUERA del paréntesis de las tres ataduras: si
+      // quedara dentro del OR, una rama verdadera traería el evento anulado.
+      expect(sql).toMatch(/\)\s*\n?\s*AND e\.anulado = 0/);
+      expect(res.cuerpo).toEqual({ eventos: [] });
+    });
+  });
+
+  // ── Lo más delicado: el portón y el F-01 NO se amplían ───────────────────
+  //
+  // `ingresoPorteria` (el renglón «Ingreso Ser Querido» del F-01) y
+  // `tieneIngresoPorteria` (el portón para avanzar a PRESERVACION) comparten
+  // con el F-90 el fragmento EVENTO_ES_DE_LA_ASISTENCIA, pero NO la ampliación
+  // por exequia: para ellos sería falsa. Un INGRESO atado a una exequia es el
+  // carro fúnebre volviendo del cementerio, no el Ser Querido llegando al
+  // laboratorio.
+  //
+  // Medido al escribir esto: 55 ingresos atados solo a una exequia en 52
+  // asistencias, y en 8 de esas 52 NO hay ningún ingreso propio. Ampliar el
+  // portón abriría esas 8 con el regreso del sepelio y el caso pasaría a
+  // PRESERVACION sin que quede nunca a qué hora llegó el Ser Querido. En las
+  // otras 44 la hora del F-01 no cambiaría —el ingreso real siempre es más
+  // antiguo, verificado: cero casos al revés, y el ORDER BY ASC LIMIT 1 lo
+  // elige—, pero el conteo `ingresos` sí, y las 44 mostrarían la advertencia de
+  // «más de un ingreso» por un evento que no es un ingreso del Ser Querido.
+  describe('el portón y el F-01 conservan su match, sin exequia', () => {
+    const { ingresoPorteria, tieneIngresoPorteria } = require('../asistencias.controller');
+
+    test('tieneIngresoPorteria no mira exequias y sigue con dos parámetros', async () => {
+      db.query.mockResolvedValueOnce([[{ hay: 0 }]]);
+      await tieneIngresoPorteria('639');
+
+      const [sql, params] = db.query.mock.calls[0];
+      // La rama de exequia NO está: ni la tabla, ni el tercer parámetro.
+      expect(sql).not.toMatch(/exequias/);
+      expect(sql).not.toMatch(/exequia_id/);
+      expect(params).toEqual(['639', '639']);
+      // Y lo suyo sigue entero: el fragmento compartido y sus dos filtros.
+      expect(sql).toMatch(/e\.asistencia_id = \?/);
+      expect(sql).toMatch(/JSON_TABLE\(e\.referencia_snapshot, '\$\.asistencias\[\*\]'/);
+      expect(sql).toMatch(/e\.sentido = 'INGRESO'/);
+      expect(sql).toMatch(/e\.anulado = 0/);
+    });
+
+    // La consecuencia operativa, con uno de los 8 casos reales: la asistencia
+    // 504 tiene el INGRESO 25 atado a su exequia 468 y NINGÚN ingreso propio.
+    // Con el match ampliado el portón se abriría con el regreso del sepelio; sin
+    // ampliar se queda cerrado, que es lo correcto —el Ser Querido no tiene hora
+    // de llegada registrada y el caso no debe pasar a PRESERVACION sin ella—.
+    // Las otras 7 son 509, 513, 525, 531, 532, 540 y 543.
+    test('un evento atado solo a una exequia NO abre el portón', async () => {
+      // La base no devuelve esa fila porque el WHERE no la pide: el EXISTS da 0
+      // aunque el caso tenga el INGRESO de su exequia sin anular.
+      db.query.mockResolvedValueOnce([[{ hay: 0 }]]);
+      expect(await tieneIngresoPorteria('504')).toBe(false);
+      expect(db.query.mock.calls[0][0]).not.toMatch(/exequias/);
+      expect(db.query.mock.calls[0][1]).toEqual(['504', '504']);
+    });
+
+    test('ingresoPorteria no mira exequias y sigue con dos parámetros', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 639 }]])
+        .mockResolvedValueOnce([[]]);
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '639' } }, res, e => { throw e });
+
+      const [sql, params] = db.query.mock.calls[1];
+      expect(sql).not.toMatch(/exequias/);
+      expect(sql).not.toMatch(/exequia_id/);
+      expect(params).toEqual(['639', '639']);
+      expect(sql).toMatch(/e\.sentido = 'INGRESO'/);
+      expect(sql).toMatch(/LIMIT 1/);
+    });
+
+    // El renglón del F-01 de la 504: sin ingreso propio no se pinta, y el
+    // INGRESO 25 de su exequia 468 no se cuela como hora de llegada del Ser
+    // Querido. Mostrarlo sería decirle a la familia que llegó al laboratorio a
+    // la hora en que el carro fúnebre volvió del cementerio.
+    test('el F-01 no muestra como ingreso del Ser Querido un evento de exequia', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 504 }]])
+        .mockResolvedValueOnce([[]]);
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '504' } }, res, e => { throw e });
+
+      expect(res.cuerpo).toEqual({ ingreso: null, ingresos: 0 });
+      expect(buscarUsuarioPorSam).not.toHaveBeenCalled();
+    });
+
+    // Y el conteo tampoco se infla: sale del MISMO WHERE sin ampliar, así que
+    // la advertencia de «más de un ingreso» sigue significando lo que decía.
+    test('el conteo `ingresos` sale del WHERE sin ampliar', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 612 }]])
+        .mockResolvedValueOnce([[{
+          registrado_at: '2026-12-10 20:37', registrado_por: 'LBAUTISTA',
+          inconsistente: 0, inconsistencia_tipo: null,
+          motivo_codigo: 'SERES_QUERIDOS', motivo_nombre: 'Seres queridos',
+          compartido: 0, ingresos: 1,
+        }]]);
+      buscarUsuarioPorSam.mockResolvedValue({ nombre: 'Luis Bautista' });
+
+      const res = resFalso();
+      await ingresoPorteria({ params: { id: '612' } }, res, e => { throw e });
+
+      // La 612 tiene además el INGRESO 929 de su exequia 558, y el conteo sigue
+      // en 1: ese evento no es un ingreso del Ser Querido.
+      expect(res.cuerpo.ingresos).toBe(1);
+      expect(res.cuerpo.ingreso.registrado_at).toBe('2026-12-10 20:37');
+      expect(db.query.mock.calls[1][0]).not.toMatch(/exequias/);
+    });
+
+    // La red de seguridad contra la «unificación» futura: las dos consultas
+    // comparten el fragmento base y SOLO el F-90 lo amplía. Si alguien mete la
+    // rama de exequia en EVENTO_ES_DE_LA_ASISTENCIA «para que las tres queden
+    // iguales», esta prueba cae antes que la pantalla.
+    test('el F-90 amplía y los otros dos no, sobre el mismo fragmento base', async () => {
+      db.query
+        .mockResolvedValueOnce([[{ id: 639 }]])
+        .mockResolvedValueOnce([[]]);
+      await eventosPorteria({ params: { id: '639' } }, resFalso(), e => { throw e });
+      const [sqlF90] = db.query.mock.calls[1];
+
+      db.query.mockReset();
+      db.query.mockResolvedValueOnce([[{ hay: 0 }]]);
+      await tieneIngresoPorteria('639');
+      const [sqlPorton] = db.query.mock.calls[0];
+
+      db.query.mockReset();
+      db.query
+        .mockResolvedValueOnce([[{ id: 639 }]])
+        .mockResolvedValueOnce([[]]);
+      await ingresoPorteria({ params: { id: '639' } }, resFalso(), e => { throw e });
+      const [sqlF01] = db.query.mock.calls[1];
+
+      // El fragmento base es textualmente el mismo en los tres.
+      const BASE = /e\.asistencia_id = \?[\s\S]*JSON_TABLE\(e\.referencia_snapshot, '\$\.asistencias\[\*\]'[\s\S]*ja\.asistencia_id = \?/;
+      for (const sql of [sqlF90, sqlPorton, sqlF01]) expect(sql).toMatch(BASE);
+
+      // Y la rama de exequia vive SOLO en el F-90.
+      expect(sqlF90).toMatch(/FROM exequias x/);
+      expect(sqlPorton).not.toMatch(/exequias/);
+      expect(sqlF01).not.toMatch(/exequias/);
     });
   });
 });
