@@ -541,6 +541,57 @@ async function generar(req, res, next) {
 
     y = doc.y + 12;
 
+    // ── DECLARACIONES (SARLAFT / habeas data / PEP / ley 2300) ──────────────
+    if (y > 560) { doc.addPage(); y = 120; }
+
+    const origenesSel = String(afiliado.origenRecursos || '')
+      .split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+    const marca = (cond) => (cond ? '[X]' : '[ ]');
+    const esPepSi = String(afiliado.esPep || 'NO').toUpperCase() === 'SI';
+
+    doc.rect(40, y, 515, 16).fill('#cbcfd2');
+    doc.fontSize(10).font('Helvetica-Bold').fillColor('black')
+      .text('DECLARACIONES', 0, y + 3, { align: 'center' });
+    y += 22;
+
+    doc.fontSize(8).font('Helvetica').fillColor('black');
+    doc.text('Declaro que conozco los derechos que me asisten como titular de la información personal, los cuales podré consultar en la política de tratamiento de datos personales de SERFUNORTE LOS OLIVOS en www.cucuta.losolivos.co', 40, y, { width: 515, align: 'justify' });
+    y = doc.y + 8;
+
+    doc.text('Declaro que mis recursos no provienen de ninguna actividad considerada ilícita por la normatividad colombiana y provienen de:', 40, y, { width: 515, align: 'justify' });
+    y = doc.y + 4;
+    doc.font('Helvetica-Bold').text(
+      `SALARIO ${marca(origenesSel.includes('SALARIO'))}     COMERCIO ${marca(origenesSel.includes('COMERCIO'))}     RENTA ${marca(origenesSel.includes('RENTA'))}     PENSION ${marca(origenesSel.includes('PENSION'))}`,
+      40, y, { width: 515 }
+    );
+    y = doc.y + 8;
+
+    doc.font('Helvetica-Bold').text(
+      `Es usted una persona expuesta políticamente:     SI ${marca(esPepSi)}     NO ${marca(!esPepSi)}`,
+      40, y, { width: 515 }
+    );
+    y = doc.y + 6;
+
+    if (String(afiliado.pepVinculoFamiliar || 'NO').toUpperCase() === 'SI') {
+      doc.font('Helvetica').text(
+        `Vínculo familiar hasta segundo grado que sea PEP — Nombre: ${afiliado.pepNombre || '—'} · Cargo: ${afiliado.pepCargo || '—'} · Entidad: ${afiliado.pepEntidad || '—'}`,
+        40, y, { width: 515, align: 'justify' }
+      );
+      y = doc.y + 6;
+    }
+
+    doc.fontSize(7).font('Helvetica-Oblique').fillColor('black').text(
+      'PERSONA EXPUESTA POLÍTICAMENTE (PEP): I) las personas expuestas políticamente —conforme al decreto 1674 de 2016—, II) los representantes legales de organizaciones internacionales y III) las personas que gozan de reconocimiento público. Se entiende por persona políticamente expuesta los individuos que desempeñan o han desempeñado funciones públicas destacadas como jefes de estado, políticos de alta jerarquía, funcionarios gubernamentales, judiciales o militares de alta jerarquía, altos ejecutivos (directores y gerentes) de empresas sociales, industriales y comerciales del estado y de sociedades de economía mixta, unidades administrativas especiales, y funcionarios de importantes partidos políticos.',
+      40, y, { width: 515, align: 'justify' }
+    );
+    y = doc.y + 8;
+
+    doc.fontSize(8).font('Helvetica').fillColor('black').text(
+      'Autorizo de manera previa y expresa a cofuneraria los olivos y terceros autorizados por esta, a la recolección, almacenamiento de mis datos personales para las finalidades que describen en la autorización de tratamiento de datos personales y a la contactabilidad de la que trata la ley 2300 de 2023 todo lo cual forma parte integral del presente plan.',
+      40, y, { width: 515, align: 'justify' }
+    );
+    y = doc.y + 12;
+
     // ── OBSERVACIONES ──────────────────────────────────────────────────────
     if (afiliado.observaciones) {
       if (y > 660) { doc.addPage(); y = 120; }
