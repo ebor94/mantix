@@ -920,6 +920,7 @@ doc.fontSize(20)
 
         const filasTabla = [
           { desc: 'Forma de Pago',       valor: formaPagoLabel },
+          ...(recibo.sucursal ? [{ desc: 'Sucursal', valor: recibo.sucursal }] : []),
           { desc: 'Entidad Bancaria',     valor: recibo.banco || '—' },
           { desc: 'Referencia / Soporte', valor: recibo.referencia || '—' },
           { desc: 'Asesor Responsable',   valor: `${asesor?.nombre || ''} ${asesor?.apellido || ''}`.trim() || '—' }
