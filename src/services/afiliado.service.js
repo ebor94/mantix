@@ -224,7 +224,7 @@ async function createAfiliadoWithBeneficiarios(data) {
     //      POSFECHADO se cobra después con cobrarPosfechado().
     //      EMPRESARIAL nunca genera recibo (ver reciboCaja.service).
     try {
-      await reciboCajaService.crearReciboParaAfiliacion(afiliado, transaction);
+      await reciboCajaService.crearReciboParaAfiliacion(afiliado, transaction, { sucursalPago: afiliadoData.sucursalPago });
     } catch (errRecibo) {
       // Si falla la generación del consecutivo, abortamos toda la
       // afiliación para mantener la integridad de la serie.
@@ -329,7 +329,7 @@ async function createAfiliadoConInvitacion(data, token) {
 
     // ── 6. Emitir recibo de caja si aplica ──────────────────
     try {
-      await reciboCajaService.crearReciboParaAfiliacion(afiliado, transaction);
+      await reciboCajaService.crearReciboParaAfiliacion(afiliado, transaction, { sucursalPago: afiliadoData.sucursalPago });
     } catch (errRecibo) {
       throw errRecibo;
     }

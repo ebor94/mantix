@@ -118,7 +118,7 @@ async function generarConsecutivo(prefijo, transaction) {
 /**
  * Construye el payload del recibo desde un afiliado ya creado.
  */
-function buildReciboPayload({ afiliado, asesor, prefijo, consecutivo, numeroRecibo, formaPagoFinal, valorOverride }) {
+function buildReciboPayload({ afiliado, asesor, prefijo, consecutivo, numeroRecibo, formaPagoFinal, valorOverride, sucursal }) {
   return {
     afiliadoId: afiliado.id,
     asesorId: asesor.id,
@@ -130,6 +130,7 @@ function buildReciboPayload({ afiliado, asesor, prefijo, consecutivo, numeroReci
     banco: afiliado.referenciaPago1 || null,
     referencia: afiliado.referenciaPago2 || null,
     soporteUrl: afiliado.soportePago || null,
+    sucursal: sucursal || afiliado.sucursal || null,
     estadoCuadre: 'PENDIENTE',
     fechaEmision: new Date()
   };
@@ -147,7 +148,7 @@ function buildReciboPayload({ afiliado, asesor, prefijo, consecutivo, numeroReci
  * @param {Sequelize.Transaction} transaction
  * @returns {ReciboCaja|null}
  */
-async function crearReciboParaAfiliacion(afiliado, transaction) {
+async function crearReciboParaAfiliacion(afiliado, transaction, opts = {}) {
   if (!afiliado.asesorId) return null; // origen VEOLIA público, sin asesor → sin recibo
   if (afiliado.canal === 'EMPRESARIAL') return null; // empresarial se factura a la empresa, sin recibo
   if (!afiliado.formaPago) return null;
@@ -180,7 +181,8 @@ async function crearReciboParaAfiliacion(afiliado, transaction) {
       prefijo: asesor.prefijo_recibo,
       consecutivo,
       numeroRecibo,
-      formaPagoFinal: afiliado.formaPago
+      formaPagoFinal: afiliado.formaPago,
+      sucursal: opts.sucursalPago
     }),
     { transaction }
   );
