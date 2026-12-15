@@ -187,6 +187,38 @@ module.exports = (sequelize, DataTypes) => {
       type: DataTypes.STRING(10),
       allowNull: true
     },
+    origenRecursos: {
+      type: DataTypes.STRING(100),
+      allowNull: true,
+      field: 'origen_recursos',
+      comment: 'SARLAFT: origen de recursos (CSV: SALARIO,COMERCIO,RENTA,PENSION)'
+    },
+    esPep: {
+      type: DataTypes.STRING(2),
+      allowNull: false,
+      defaultValue: 'NO',
+      field: 'es_pep',
+      comment: 'SARLAFT: persona expuesta políticamente (SI/NO)'
+    },
+    pepVinculoFamiliar: {
+      type: DataTypes.STRING(2),
+      allowNull: false,
+      defaultValue: 'NO',
+      field: 'pep_vinculo_familiar',
+      comment: 'SARLAFT: vínculo familiar hasta 2do grado con PEP (SI/NO)'
+    },
+    pepNombre: {
+      type: DataTypes.STRING(150), allowNull: true, field: 'pep_nombre',
+      comment: 'SARLAFT: nombre del familiar PEP'
+    },
+    pepCargo: {
+      type: DataTypes.STRING(150), allowNull: true, field: 'pep_cargo',
+      comment: 'SARLAFT: cargo del familiar PEP'
+    },
+    pepEntidad: {
+      type: DataTypes.STRING(150), allowNull: true, field: 'pep_entidad',
+      comment: 'SARLAFT: entidad del familiar PEP'
+    },
 
     // ── Campos exclusivos canal CENS ───────────────────────────
     usuarioCens: {

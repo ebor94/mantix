@@ -112,6 +112,7 @@ const NULLABLE_FIELDS = [
   'canal', 'producto', 'grupo', 'asistenciaFueraDeCasa',
   'celular2', 'email', 'barrio', 'nit', 'nombreEmpresa', 'unidadNegocio', 'planVeolia',
   'actividadEconomica', 'ocupacion', 'codigoCiiu',
+  'origenRecursos', 'esPep', 'pepVinculoFamiliar', 'pepNombre', 'pepCargo', 'pepEntidad',
   'usuarioCens', 'cicloEstrato', 'relacionPredio', 'observaciones',
   'referenciaPago1', 'referenciaPago2', 'referenciaPago3', 'formaPago',
   'fechaPagoTentativa', 'contratoCompetencia'

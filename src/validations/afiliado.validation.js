@@ -184,6 +184,14 @@ const createAfiliadoSchema = Joi.object({
   actividadEconomica: Joi.string().max(200).allow('', null).trim(),
   ocupacion: Joi.string().max(150).allow('', null).trim(),
   codigoCiiu: Joi.string().max(10).allow('', null).trim(),
+  origenRecursos: Joi.string().max(100).allow('', null).trim(),
+  esPep: Joi.string().valid('SI', 'NO').allow('', null),
+  pepVinculoFamiliar: Joi.string().valid('SI', 'NO').allow('', null),
+  pepNombre: Joi.string().max(150).allow('', null).trim(),
+  pepCargo: Joi.string().max(150).allow('', null).trim(),
+  pepEntidad: Joi.string().max(150).allow('', null).trim(),
+  // Sucursal de pago en caja: transitorio, va al recibo (no es columna de afiliado).
+  sucursalPago: Joi.string().max(100).allow('', null).trim(),
 
   // Campos CENS — obligatorios cuando canal = 'CENS' (validación condicional)
   usuarioCens: Joi.when('canal', {

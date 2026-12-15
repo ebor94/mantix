@@ -62,6 +62,12 @@ module.exports = (sequelize, DataTypes) => {
       allowNull: true,
       field: 'soporte_url'
     },
+    sucursal: {
+      type: DataTypes.STRING(100),
+      allowNull: true,
+      field: 'sucursal',
+      comment: 'Sucursal de pago en caja (forma PAGO_EN_CAJA)'
+    },
     estadoCuadre: {
       type: DataTypes.ENUM('PENDIENTE', 'APROBADO'),
       allowNull: false,
