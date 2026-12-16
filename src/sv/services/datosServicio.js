@@ -15,13 +15,10 @@ const repo = require('./homenajesSala.repo');
 const karingsoft = require('../../h360/services/karingsoft.service');
 const logger = require('../../utils/logger');
 
-const ERP_ERROR = 'No se pudieron leer los datos del ERP.';
-// GenFlow corta la petición a los 15 s. Si el ERP tarda más (conexión caída:
-// ~15 s; consulta lenta: hasta 20 s), el navegador se rendiría antes de recibir
-// el aviso y perdería también las exequias de H360. Con este tope el backend
-// siempre alcanza a contestar con erp_error.
-const TIEMPO_ERP_MS = 10000;
-const TOPE = Symbol('tope');
+// El tope de 10 s y el aviso son los de todas las lecturas del ERP (sv/utils/conTope).
+// Con el tope, el backend siempre contesta antes de que GenFlow se rinda, y no se
+// pierden las exequias de H360.
+const { conTope, TIEMPO_ERP_MS, ERP_ERROR } = require('../utils/conTope');
 const TIPO_EXEQUIA = { EXEQUIA: 'Exequia', CEREMONIA: 'Ceremonia' };
 
 // Cómo lee el ERP cada uso. Todos piden el resumen con el contratante de la
@@ -66,25 +63,17 @@ async function leerErp(contratos, { etiqueta, leer }) {
     return { resumen: {}, error: ERP_ERROR };
   }
   const inicio = Date.now();
-  let temporizador;
-  const lectura = leer(contratos);
-  lectura.catch(() => {}); // si pierde la carrera y luego falla, no queda sin atender
-  const tope = new Promise((resolve) => {
-    temporizador = setTimeout(() => resolve(TOPE), TIEMPO_ERP_MS);
-  });
   try {
-    const resumen = await Promise.race([lectura, tope]);
-    if (resumen === TOPE) {
+    const r = await conTope(leer(contratos), TIEMPO_ERP_MS);
+    if (!r.aTiempo) {
       logger.error(`${etiqueta} el ERP no respondió en ${TIEMPO_ERP_MS / 1000} s`);
       return { resumen: {}, error: ERP_ERROR };
     }
     logger.info(`${etiqueta} erp n=${contratos.length} ms=${Date.now() - inicio}`);
-    return { resumen, error: null };
+    return { resumen: r.valor, error: null };
   } catch (err) {
     logger.error(`${etiqueta} no se pudieron leer los datos del ERP: ${err.message}`);
     return { resumen: {}, error: ERP_ERROR };
-  } finally {
-    clearTimeout(temporizador);
   }
 }
 
