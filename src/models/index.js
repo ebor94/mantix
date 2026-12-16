@@ -85,6 +85,8 @@ const db = {
   ReciboCaja: require('./ReciboCaja')(sequelize, Sequelize.DataTypes),
   EntregaEfectivo: require('./EntregaEfectivo')(sequelize, Sequelize.DataTypes),
   ConsecutivoRecibo: require('./ConsecutivoRecibo')(sequelize, Sequelize.DataTypes),
+  EnvioMasivoCarnet: require('./EnvioMasivoCarnet')(sequelize, Sequelize.DataTypes),
+  EnvioMasivoCarnetItem: require('./EnvioMasivoCarnetItem')(sequelize, Sequelize.DataTypes),
 
   // ============================================
   // MÓDULO DE VOTACIONES
