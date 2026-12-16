@@ -1,4 +1,4 @@
-const { EnvioMasivoCarnet, EnvioMasivoCarnetItem } = require('../models');
+const { EnvioMasivoCarnet, EnvioMasivoCarnetItem, sequelize } = require('../models');
 const AppError = require('../utils/AppError');
 
 // Normaliza 'YYYY-MM-DD', 'YYYY' o fecha a DATEONLY 'YYYY-MM-DD' (o null).
@@ -14,29 +14,34 @@ function toDateOnly(v) {
 async function crear(req, res, next) {
   try {
     const { nombreArchivo, filas } = req.body;
-    const envio = await EnvioMasivoCarnet.create({
-      creadoPor: req.usuario?.id || null,
-      nombreArchivo: nombreArchivo || null,
-      total: filas.length,
-      enviados: 0,
-      fallidos: 0,
-      estado: 'EN_PROCESO'
+    // Cabecera + ítems en una sola transacción: evita un envío EN_PROCESO con
+    // total=N y 0 ítems (que el worker nunca marcaría COMPLETADO) si falla a mitad.
+    const envio = await sequelize.transaction(async (t) => {
+      const cab = await EnvioMasivoCarnet.create({
+        creadoPor: req.usuario?.id || null,
+        nombreArchivo: nombreArchivo || null,
+        total: filas.length,
+        enviados: 0,
+        fallidos: 0,
+        estado: 'EN_PROCESO'
+      }, { transaction: t });
+      const items = filas.map((f, i) => ({
+        envioId: cab.id,
+        fila: i + 1,
+        numeroDocumento: f.numeroDocumento,
+        primerNombre: f.primerNombre,
+        segundoNombre: f.segundoNombre || null,
+        primerApellido: f.primerApellido,
+        segundoApellido: f.segundoApellido || null,
+        nombreEmpresa: f.nombreEmpresa || null,
+        vigenciaDesde: toDateOnly(f.vigenciaDesde),
+        vigenciaHasta: toDateOnly(f.vigenciaHasta),
+        celular: f.celular,
+        estado: 'PENDIENTE'
+      }));
+      await EnvioMasivoCarnetItem.bulkCreate(items, { transaction: t });
+      return cab;
     });
-    const items = filas.map((f, i) => ({
-      envioId: envio.id,
-      fila: i + 1,
-      numeroDocumento: f.numeroDocumento,
-      primerNombre: f.primerNombre,
-      segundoNombre: f.segundoNombre || null,
-      primerApellido: f.primerApellido,
-      segundoApellido: f.segundoApellido || null,
-      nombreEmpresa: f.nombreEmpresa || null,
-      vigenciaDesde: toDateOnly(f.vigenciaDesde),
-      vigenciaHasta: toDateOnly(f.vigenciaHasta),
-      celular: f.celular,
-      estado: 'PENDIENTE'
-    }));
-    await EnvioMasivoCarnetItem.bulkCreate(items);
     const full = await EnvioMasivoCarnet.findByPk(envio.id, { include: [{ model: EnvioMasivoCarnetItem, as: 'items' }] });
     res.status(201).json({ success: true, data: full });
   } catch (err) { next(err); }
