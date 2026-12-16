@@ -126,8 +126,11 @@ async function emitirCarnetsMascotas(afiliado) {
 }
 
 function captionCarnet(afiliado) {
-  const nombre = [afiliado.primerNombre, afiliado.primerApellido].filter(Boolean).join(' ');
-  return `¡Bienvenido(a) a Los Olivos${nombre ? ', ' + nombre : ''}! Este es tu carné digital de afiliación. Guárdalo para futuras consultas.`;
+  return [
+    'Te compartimos tu carné digital de afiliación a Los Olivos.',
+    'Guárdalo en tu celular para tenerlo siempre a la mano y compártelo con tu grupo familiar protegido.',
+    'Gracias por confiar en nosotros para proteger lo más valioso: tu familia.',
+  ].join('\n');
 }
 
 /**
