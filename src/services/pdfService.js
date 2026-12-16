@@ -1170,12 +1170,26 @@ doc.fontSize(20)
     const cedula  = String(afiliado.numeroDocumento || '')
       .replace(/\B(?=(\d{3})+(?!\d))/g, '.');   // separadores de miles
 
-    const anio = (d) => (d ? new Date(d).getFullYear() : null);
-    const vDesde = anio(afiliado.vigenciaDesde);
-    const vHasta = anio(afiliado.vigenciaHasta);
-    const vigencia = (vDesde && vHasta)
-      ? (vDesde === vHasta ? `${vDesde}` : `${vDesde} - ${vHasta}`)
-      : String(vDesde || vHasta || new Date().getFullYear());
+    // Vigencia: mostrar la fecha completa tal cual viene de la plantilla
+    // (DATEONLY → string 'YYYY-MM-DD'). Se parsea por partes, nunca con
+    // new Date(), para evitar el corrimiento de un día en zonas UTC-negativas.
+    const fechaCO = (d) => {
+      if (!d) return null;
+      if (typeof d === 'string') {
+        const m = d.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        return m ? `${m[3]}/${m[2]}/${m[1]}` : d;
+      }
+      const dt = new Date(d);
+      if (isNaN(dt.getTime())) return String(d);
+      const dd = String(dt.getUTCDate()).padStart(2, '0');
+      const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+      return `${dd}/${mm}/${dt.getUTCFullYear()}`;
+    };
+    const fDesde = fechaCO(afiliado.vigenciaDesde);
+    const fHasta = fechaCO(afiliado.vigenciaHasta);
+    const vigencia = (fDesde && fHasta)
+      ? (fDesde === fHasta ? fDesde : `${fDesde} - ${fHasta}`)
+      : (fDesde || fHasta || '');
 
     // ── Posiciones fraccionales (calibrables) ────────────────────
     // x/y en fracción de W/H; fs en fracción de W.
@@ -1191,6 +1205,9 @@ doc.fontSize(20)
 
     // Nombre puede ser largo: si excede ~22 chars, reduce un poco la fuente.
     const fsNombre = nombre.length > 22 ? Math.round(fsV * 0.85) : fsV;
+    // Vigencia con rango completo (DD/MM/YYYY - DD/MM/YYYY) es larga: reduce
+    // la fuente para que no se salga del carné.
+    const fsVigencia = vigencia.length > 14 ? Math.round(fsV * 0.8) : fsV;
 
     const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
@@ -1208,7 +1225,7 @@ doc.fontSize(20)
   <text x="${xV}" y="${py(P.yCedula)}"   class="val" font-size="${fsV}">${esc(cedula)}</text>
 
   <text x="${xL}" y="${py(P.yVigencia)}" class="lbl" font-size="${fsL}">Vigencia:</text>
-  <text x="${xV}" y="${py(P.yVigencia)}" class="val" font-size="${fsV}">${esc(vigencia)}</text>
+  <text x="${xV}" y="${py(P.yVigencia)}" class="val" font-size="${fsVigencia}">${esc(vigencia)}</text>
 </svg>`;
 
     await sharp(baseBuffer)
