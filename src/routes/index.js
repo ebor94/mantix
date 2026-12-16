@@ -53,6 +53,7 @@ const masajesRoutes = require('../masajes/routes').router;   // ← Módulo Agen
 const dueloRoutes = require('../duelo/routes').router;       // ← Módulo Taller de Duelo Animal (inscripción)
 const velitasRoutes = require('../velitas/routes').router;   // ← Módulo Noche de Velitas (registro, pantalla y aprobación)
 const hornoRoutes = require('../horno/routes').router;       // ← Módulo Horno INCOL
+const carnetMasivoRoutes = require('./carnetMasivo.routes'); // ← Envío masivo de carnets (solo admin)
 
 // Montar rutas
 router.use('/auth', authRoutes);
@@ -106,5 +107,6 @@ router.use('/masajes/v1', masajesRoutes);   // ← Módulo Agenda de Masajes (bo
 router.use('/duelo/v1', dueloRoutes);       // ← Módulo Taller de Duelo Animal (formulario público + panel)
 router.use('/velitas/v1', velitasRoutes);   // ← Módulo Noche de Velitas (formulario, pantalla del evento y panel)
 router.use('/horno/v1', hornoRoutes);       // ← Módulo Horno INCOL (lecturas del horno, login AD propio)
+router.use('/carnets', carnetMasivoRoutes); // ← Envío masivo de carnets por WhatsApp (solo admin)
 
 module.exports = router;
