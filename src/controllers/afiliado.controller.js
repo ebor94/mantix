@@ -126,11 +126,14 @@ async function emitirCarnetsMascotas(afiliado) {
 }
 
 function captionCarnet(afiliado) {
-  return [
-    'Te compartimos tu carné digital de afiliación a Los Olivos.',
-    'Guárdalo en tu celular para tenerlo siempre a la mano y compártelo con tu grupo familiar protegido.',
-    'Gracias por confiar en nosotros para proteger lo más valioso: tu familia.',
-  ].join('\n');
+  // Una sola línea: los parámetros de plantilla de WhatsApp NO admiten saltos
+  // de línea (ni tabs ni >4 espacios); si los lleva, WhatsApp rechaza el envío
+  // aunque 1msg devuelva 200 (el mensaje nunca llega).
+  return (
+    'Te compartimos tu carné digital de afiliación a Los Olivos. ' +
+    'Guárdalo en tu celular para tenerlo siempre a la mano y compártelo con tu grupo familiar protegido. ' +
+    'Gracias por confiar en nosotros para proteger lo más valioso: tu familia.'
+  );
 }
 
 /**
