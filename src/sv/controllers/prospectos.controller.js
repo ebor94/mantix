@@ -8,6 +8,7 @@ const { grupoIdsAccesibles, areaIdsAccesibles } = require('../utils/acceso');
 const { fueraDeAlcance } = require('../utils/alcanceProspecto');
 const { ordenServicioValida } = require('../utils/ordenServicio');
 const datosServicio = require('../services/datosServicio');
+const ordenParqueErp = require('../services/ordenParque');
 const logger = require('../../utils/logger');
 
 // Supervisor+ puede filtrar por un asesor específico vía ?asesor_id=.
@@ -101,6 +102,35 @@ async function ordenServicio(req, res, next) {
     // Deja rastro de quién consultó los datos de una orden del ERP (solo identificadores).
     logger.info(`[PROSPECTO_ORDEN] prosp_id=${p.prosp_id} usr_id=${req.user.usr_id} encontrada=${datos.encontrada}`);
     return ok(res, { contrato, ...datos });
+  } catch (e) {
+    return next(e);
+  }
+}
+
+// Respuesta sin número de orden de parque (o con uno que no sirve): no se consulta el ERP.
+const SIN_ORDEN_PARQUE = Object.freeze({
+  numero: null, encontrada: null, erp_error: null, orden: null,
+  lotes: [], exhumaciones: [], cremaciones: [], responsables: []
+});
+
+// GET /prospectos/:id/orden-parque — datos de la orden de parque del ERP que el
+// asesor anotó en el cliente (spec 2026-12-16). Mismo alcance que la ficha. Solo lee.
+async function ordenParque(req, res, next) {
+  try {
+    const id = idDe(req);
+    const p = id ? await prospectos.obtenerOrdenParque(id) : null;
+    if (!p) return fail(res, 404, ERROR_CODES.NOT_FOUND, 'Prospecto no encontrado');
+
+    const motivo = fueraDeAlcance(req.user, req.scope, p);
+    if (motivo) return fail(res, 403, ERROR_CODES.FORBIDDEN, motivo);
+
+    // Mismo criterio que la orden de salas: hasta 20 caracteres y sin espacios; el cero no se toca.
+    const numero = ordenServicioValida(p.prosp_orden_parque);
+    if (!numero) return ok(res, { ...SIN_ORDEN_PARQUE });
+    const datos = await ordenParqueErp.deNumero(numero);
+    // Deja rastro de quién consultó una orden de parque del ERP (solo identificadores).
+    logger.info(`[PROSPECTO_ORDEN_PARQUE] prosp_id=${p.prosp_id} usr_id=${req.user.usr_id} encontrada=${datos.encontrada}`);
+    return ok(res, { numero, ...datos });
   } catch (e) {
     return next(e);
   }
@@ -262,7 +292,7 @@ async function asignar(req, res) {
 }
 
 module.exports = {
-  list, panelDia, agendaMes, getOne, ordenServicio, create, update, actualizarProductos,
+  list, panelDia, agendaMes, getOne, ordenServicio, ordenParque, create, update, actualizarProductos,
   reasignar, porAsesor, reasignacionMasiva,
   sinAsignar, sinAsignarCount, asignar
 };

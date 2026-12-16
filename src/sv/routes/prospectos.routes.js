@@ -14,6 +14,7 @@ router.post ('/reasignacion-masiva', ctrl.reasignacionMasiva);                  
 router.get  ('/:id',                 ctrl.getOne);
 router.get  ('/:id/ventas',          ventas.listarDeProspecto);                    // ventas del cliente
 router.get  ('/:id/orden-servicio',  ctrl.ordenServicio);                          // datos de la orden del ERP
+router.get  ('/:id/orden-parque',    ctrl.ordenParque);                            // datos de la orden de parque del ERP
 router.post ('/',                  validate(v.prospectos.create),              ctrl.create);
 router.put  ('/:id',                 validate(v.prospectos.update),              ctrl.update);
 router.put  ('/:id/productos',       validate(v.prospectos.productos),           ctrl.actualizarProductos);
