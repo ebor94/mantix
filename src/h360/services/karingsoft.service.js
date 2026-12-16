@@ -881,6 +881,187 @@ async function resumenServicios(contratos, { conContratante = false } = {}) {
   return resumen
 }
 
+/* ── Orden de parque del cliente de GenFlow (spec 2026-12-16) ──────────────── */
+
+/* Las órdenes de parque viven en salas_ordenes con tipo = 1 y su número lleva
+   cero adelante ('024132'); '24132', sin el cero, es otra orden, de salas
+   (tipo = 0). Por eso el número se compara tal cual: no se agrega ni se quita
+   el cero.
+
+   Una sola petición con cinco consultas sobre el mismo @p_orden; se leen los
+   recordsets en este orden: encabezado, lote o bóveda, exhumaciones, cremación
+   y responsables. Los JOIN y los WHERE son los de la consulta que pasó el
+   usuario. Solo se leen los datos útiles para vender: ni la causa del deceso,
+   ni el certificado, ni padre, madre, estado civil, escolaridad, profesión u
+   ocupación, ni los servicios ni las operaciones de la orden. Cada lista trae
+   como máximo TOPE_PARQUE filas. */
+const TOPE_PARQUE = 20
+
+const CONSULTA_PARQUE = `
+  SELECT TOP 1
+         CONVERT(varchar(10), o.fecha, 23)               AS fecha,
+         cc.descripcion                                  AS sede,
+         ts.descripcion                                  AS tipo_servicio,
+         pe.descripcion                                  AS entidad,
+         pcv.descripcion                                 AS convenio,
+         RTRIM(tt.nombre)                                AS titular_nombre,
+         tt.telefonos                                    AS titular_telefono,
+         pa.descripcion                                  AS parentesco,
+         LTRIM(RTRIM(
+           LTRIM(RTRIM(ISNULL(o.nombres_fallecido,''))) + ' ' +
+           LTRIM(RTRIM(ISNULL(o.primer_apellido_fallecido,''))) + ' ' +
+           LTRIM(RTRIM(ISNULL(o.segundo_apellido_fallecido,'')))))  AS ser_querido,
+         CONVERT(varchar(10), o.fecha_fallecimiento, 23) AS fecha_fallecimiento,
+         pdf.descripcion                                 AS destino_final,
+         o.inhumacion                                    AS inhumacion,
+         o.ubicacion                                     AS ubicacion,
+         o.contrato                                      AS contrato,
+         o.nombres_propietario                           AS propietario,
+         RTRIM(tv.nombre)                                AS vendedor
+    FROM salas_ordenes o
+    LEFT JOIN centro_costos cc            ON cc.compania = o.compania AND cc.centro_costo = o.centro_costo
+    LEFT JOIN tipos_servicio ts           ON ts.tipo_servicio = o.tipo_servicio
+    LEFT JOIN parque_entidades pe         ON pe.entidad = o.entidad
+    LEFT JOIN parque_convenios pcv        ON pcv.convenio = o.convenio
+    LEFT JOIN terceros tt                 ON tt.compania = o.compania AND tt.tercero = o.id_titular
+    LEFT JOIN terceros tv                 ON tv.compania = o.compania AND tv.tercero = o.vendedor
+    LEFT JOIN parentescos pa              ON pa.parentesco = o.parentesco
+    LEFT JOIN parque_destinos_finales pdf ON pdf.destino_final = o.destino_final
+   WHERE o.orden_servicio = @p_orden AND o.tipo = 1
+   ORDER BY o.fecha;
+
+  SELECT TOP ${TOPE_PARQUE}
+         CASE WHEN l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden
+              THEN 'orden' ELSE 'cedula' END             AS vinculo,
+         l.ubicacion                                     AS ubicacion,
+         l.acomodacion                                   AS acomodacion,
+         CONVERT(varchar(10), l.fecha, 23)               AS fecha,
+         l.servicio                                      AS servicio,
+         CONVERT(varchar(10), l.inicia, 23)              AS inicia,
+         CONVERT(varchar(10), l.termina, 23)             AS termina,
+         l.nombres_propietario                           AS nombres_propietario,
+         l.numero_contrato                               AS numero_contrato,
+         l.contrato                                      AS contrato
+    FROM lotes_usos l
+   WHERE l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden
+      OR l.id_fallecido IN (SELECT o.id_fallecido FROM salas_ordenes o
+                             WHERE o.orden_servicio = @p_orden AND o.tipo = 1 AND o.id_fallecido > 0)
+   ORDER BY l.fecha;
+
+  SELECT TOP ${TOPE_PARQUE}
+         CONVERT(varchar(10), e.fecha, 23)               AS fecha,
+         e.procedicmiento_seguir AS procedimiento,
+         e.observaciones                                 AS observaciones
+    FROM lotes_usos_exumaciones e
+   WHERE e.orden_servicio_parque = @p_orden
+      OR e.activo_uso IN (SELECT l.activo_uso FROM lotes_usos l
+                           WHERE l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden)
+   ORDER BY e.fecha;
+
+  SELECT TOP ${TOPE_PARQUE}
+         CONVERT(varchar(10), c.fecha, 23)               AS fecha,
+         c.destino_cenizas                               AS destino_cenizas,
+         c.nombres_reclama_cenizas                       AS nombres_reclama_cenizas,
+         CONVERT(varchar(10), c.fecha_reclama_cenizas, 23) AS fecha_reclama_cenizas
+    FROM parque_ordenes_cremacion c
+   WHERE c.orden_servicio = @p_orden OR c.orden_servicio_parque = @p_orden
+   ORDER BY c.fecha;
+
+  SELECT TOP ${TOPE_PARQUE}
+         r.nombres_responsable                           AS nombres_responsable,
+         r.telefonos_responsable                         AS telefonos_responsable,
+         r.parentesco                                    AS parentesco,
+         r.email                                         AS email
+    FROM salas_ordenes_responsables r
+   WHERE r.orden_servicio = @p_orden
+   ORDER BY r.nombres_responsable;`
+
+/* El número que vale la pena preguntar: sin espacios alrededor, sin espacios
+   por dentro y que quepa en el VarChar(20) de orden_servicio. */
+function numeroParque(numero) {
+  const t = String(numero ?? '').trim()
+  return t && t.length <= MAX_CONTRATO && !/\s/.test(t) ? t : null
+}
+
+function armarOrdenParque(f) {
+  const titular = { nombre: textoONull(f.titular_nombre), telefono: textoONull(f.titular_telefono) }
+  const serQuerido = {
+    nombre: textoONull(f.ser_querido),
+    parentesco: textoONull(f.parentesco),
+    fecha_fallecimiento: textoONull(f.fecha_fallecimiento),
+  }
+  const codigo = textoONull(f.inhumacion)
+  return {
+    fecha: textoONull(f.fecha),
+    sede: textoONull(f.sede),
+    tipo_servicio: textoONull(f.tipo_servicio),
+    entidad: textoONull(f.entidad),
+    convenio: textoONull(f.convenio),
+    titular: titular.nombre || titular.telefono ? titular : null,
+    ser_querido: serQuerido.nombre || serQuerido.parentesco || serQuerido.fecha_fallecimiento ? serQuerido : null,
+    // Sin descripción del destino, el código de la orden con el mismo mapa de la tarjeta de salas.
+    destino_final: textoONull(f.destino_final) || (codigo ? (DESTINO_FINAL[codigo] || codigo) : null),
+    ubicacion: textoONull(f.ubicacion),
+    contrato: textoONull(f.contrato),
+    propietario: textoONull(f.propietario),
+    vendedor: textoONull(f.vendedor),
+  }
+}
+
+function armarLoteParque(f) {
+  return {
+    vinculo: f.vinculo === 'cedula' ? 'cedula' : 'orden',
+    ubicacion: textoONull(f.ubicacion),
+    acomodacion: textoONull(f.acomodacion),
+    fecha: textoONull(f.fecha),
+    servicio: textoONull(f.servicio),
+    inicia: textoONull(f.inicia),
+    termina: textoONull(f.termina),
+    propietario: textoONull(f.nombres_propietario),
+    contrato: textoONull(f.numero_contrato) || textoONull(f.contrato),
+  }
+}
+
+/**
+ * La orden de parque con su lote o bóveda, exhumaciones, cremación y
+ * responsables. Devuelve { encontrada: false } si el ERP no la tiene o si el
+ * número no sirve (en ese caso, sin pedir la conexión).
+ */
+async function ordenParque(numero) {
+  const orden = numeroParque(numero)
+  if (!orden) return { encontrada: false }
+
+  const p = parametrosDe('ordenParque')
+  p.texto('p_orden', 'numero', MAX_CONTRATO, orden)
+  const pool = await obtenerPool()
+  const r = await p.atarA(pool.request()).query(CONSULTA_PARQUE)
+
+  const [cabecera = [], lotes = [], exhumaciones = [], cremaciones = [], responsables = []] = r.recordsets ?? []
+  if (!cabecera.length) return { encontrada: false }
+  return {
+    encontrada: true,
+    orden: armarOrdenParque(cabecera[0]),
+    lotes: lotes.map(armarLoteParque),
+    exhumaciones: exhumaciones.map(f => ({
+      fecha: textoONull(f.fecha),
+      procedimiento: textoONull(f.procedimiento),
+      observaciones: textoONull(f.observaciones),
+    })),
+    cremaciones: cremaciones.map(f => ({
+      fecha: textoONull(f.fecha),
+      destino_cenizas: textoONull(f.destino_cenizas),
+      nombres_reclama_cenizas: textoONull(f.nombres_reclama_cenizas),
+      fecha_reclama_cenizas: textoONull(f.fecha_reclama_cenizas),
+    })),
+    responsables: responsables.map(f => ({
+      nombre: textoONull(f.nombres_responsable),
+      telefono: textoONull(f.telefonos_responsable),
+      parentesco: textoONull(f.parentesco),
+      email: textoONull(f.email),
+    })),
+  }
+}
+
 module.exports = { formatoR13, itemsR34, licenciaInhumacion, ordenServicio,
   ordenesDelRango, buscarOrdenes, TOPE_BUSQUEDA, normalizarHora, configurado, ETIQUETA_GRUPO,
-  resumenServicios, TOPE_RESUMEN }
+  resumenServicios, TOPE_RESUMEN, ordenParque, TOPE_PARQUE }
