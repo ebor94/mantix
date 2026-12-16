@@ -128,7 +128,9 @@ const prospectos = {
     prosp_punto_id:           Joi.number().integer().allow(null),
     prosp_fuente_id:          Joi.number().integer().allow(null),
     prosp_orden_servicio:     ordenServicio,
-    prosp_dia_pago:           diaDelMes.allow(null)   // día de pago de cada mes (spec 2026-12-03)
+    prosp_dia_pago:           diaDelMes.allow(null),  // día de pago de cada mes (spec 2026-12-03)
+    // Orden de parque del ERP: el mismo validador que la de salas; el cero de adelante no se toca (spec 2026-12-16)
+    prosp_orden_parque:       ordenServicio
   }).min(1),
   // prod_id es opcional: los que llegan sin él se ignoran, no se rechazan.
   productos: Joi.object({

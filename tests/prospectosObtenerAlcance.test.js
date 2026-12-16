@@ -9,7 +9,7 @@ jest.mock('../src/sv/models', () => ({
 }));
 
 const { SvProspecto } = require('../src/sv/models');
-const { obtenerAlcance, obtenerOrdenServicio } = require('../src/sv/services/prospectos.service');
+const { obtenerAlcance, obtenerOrdenServicio, obtenerOrdenParque } = require('../src/sv/services/prospectos.service');
 
 test('carga solo los campos del alcance, sin include', async () => {
   const fila = { prosp_id: 5, prosp_asesor_id: 10, prosp_grupo_id: 1, prosp_area_id: 1 };
@@ -31,5 +31,14 @@ test('obtenerOrdenServicio carga los campos del alcance y el número de orden, s
   await expect(obtenerOrdenServicio(5)).resolves.toBe(fila);
   expect(SvProspecto.findByPk).toHaveBeenCalledWith(5, {
     attributes: ['prosp_id', 'prosp_asesor_id', 'prosp_grupo_id', 'prosp_area_id', 'prosp_orden_servicio']
+  });
+});
+
+test('obtenerOrdenParque carga los campos del alcance y el número de orden de parque, sin include', async () => {
+  const fila = { prosp_id: 5, prosp_asesor_id: 10, prosp_grupo_id: 1, prosp_area_id: 1, prosp_orden_parque: '024132' };
+  SvProspecto.findByPk.mockResolvedValue(fila);
+  await expect(obtenerOrdenParque(5)).resolves.toBe(fila);
+  expect(SvProspecto.findByPk).toHaveBeenCalledWith(5, {
+    attributes: ['prosp_id', 'prosp_asesor_id', 'prosp_grupo_id', 'prosp_area_id', 'prosp_orden_parque']
   });
 });

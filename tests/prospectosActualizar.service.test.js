@@ -100,6 +100,19 @@ describe('actualizar', () => {
     expect(M.SvCambioDato.bulkCreate).not.toHaveBeenCalled();
   });
 
+  test('el número de orden de parque se guarda tal cual, con el cero, y queda en el registro de cambios', async () => {
+    await prospectos.actualizar(900, { prosp_orden_parque: '024132' }, 10);
+    expect(p.update).toHaveBeenCalledWith({ prosp_orden_parque: '024132' }, { transaction: t });
+    expect(filas()).toEqual([['prosp_orden_parque', null, '024132']]);
+  });
+
+  test('borrar el número de orden de parque lo deja en null', async () => {
+    p.prosp_orden_parque = '024132';
+    await prospectos.actualizar(900, { prosp_orden_parque: '' }, 10);
+    expect(p.update).toHaveBeenCalledWith({ prosp_orden_parque: null }, { transaction: t });
+    expect(filas()).toEqual([['prosp_orden_parque', '024132', null]]);
+  });
+
   test('si falla el registro, el cambio se revierte', async () => {
     M.SvCambioDato.bulkCreate.mockRejectedValue(new Error('db caída'));
     await expect(prospectos.actualizar(900, { prosp_prioridad: 1 }, 10)).rejects.toThrow('db caída');

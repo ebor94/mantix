@@ -17,7 +17,7 @@ const { ESTADO_DESCARTADO } = require('../utils/motivosNoCompra');
 // Datos del prospecto que quedan en el registro de cambios. La próxima gestión no:
 // ya deja rastro en las gestiones y cambia con cada agendamiento.
 const CAMPOS_REGISTRADOS = ['prosp_prioridad', 'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id',
-                            'prosp_orden_servicio', 'prosp_dia_pago'];
+                            'prosp_orden_servicio', 'prosp_dia_pago', 'prosp_orden_parque'];
 
 // Punto y fuente se registran con su nombre, no con el id.
 const CON_NOMBRE = [
@@ -297,6 +297,14 @@ async function obtenerOrdenServicio(id) {
   });
 }
 
+// Lo que necesita GET /prospectos/:id/orden-parque: los campos del alcance y el
+// número de la orden de parque (spec 2026-12-16).
+async function obtenerOrdenParque(id) {
+  return SvProspecto.findByPk(id, {
+    attributes: ['prosp_id', 'prosp_asesor_id', 'prosp_grupo_id', 'prosp_area_id', 'prosp_orden_parque']
+  });
+}
+
 // Intereses sin repetidos ni vacíos; gana la primera aparición. Solo se toman estos
 // campos: un precio enviado por el cliente se ignora.
 function interesesUnicos(productos) {
@@ -391,11 +399,12 @@ async function actualizar(id, payload, usrId) {
   // Solo campos editables vía PUT (no usar para cambiar estado — eso va por gestiones)
   const editables = ['prosp_prox_gestion_fecha', 'prosp_prox_gestion_hora', 'prosp_prioridad',
                      'prosp_zona_pap', 'prosp_nota_inicial', 'prosp_punto_id', 'prosp_fuente_id',
-                     'prosp_orden_servicio', 'prosp_dia_pago'];
+                     'prosp_orden_servicio', 'prosp_dia_pago', 'prosp_orden_parque'];
   const data = {};
   for (const k of editables) if (payload[k] !== undefined) data[k] = payload[k];
-  // Borrar el número de orden lo deja en null, no en texto vacío.
+  // Borrar un número de orden (de salas o de parque) lo deja en null, no en texto vacío.
   if (data.prosp_orden_servicio === '') data.prosp_orden_servicio = null;
+  if (data.prosp_orden_parque === '') data.prosp_orden_parque = null;
 
   const t = await sequelize.transaction();
   try {
@@ -678,7 +687,7 @@ async function contadorSinAsignar(areaId) {
 }
 
 module.exports = {
-  list, panelDia, agendaMes, obtenerCompleto, obtenerAlcance, obtenerOrdenServicio, crear, actualizar, actualizarProductos,
+  list, panelDia, agendaMes, obtenerCompleto, obtenerAlcance, obtenerOrdenServicio, obtenerOrdenParque, crear, actualizar, actualizarProductos,
   reasignar, reasignacionMasiva, prospectosPorAsesor,
   sinAsignar, contadorSinAsignar, buildScopeWhere
 };
