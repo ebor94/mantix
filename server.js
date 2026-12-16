@@ -41,6 +41,9 @@ sequelize.authenticate()
     // Agenda de Masajes: outbox y recordatorios. Solo con MSJ_JOBS_ENABLED=true (en UNA instancia de pm2).
     require('./src/masajes/jobs').start();
 
+    // Envío masivo de carnets por WhatsApp (solo con CARNET_MASIVO_ENABLED=true en UNA instancia).
+    require('./src/jobs/envioMasivoCarnet.job').start();
+
     // Iniciar servidor
     // Servidor HTTP explícito: Mantix + Socket.IO de TRIKIPELUDOS (namespace /trk)
     const server = http.createServer(app);
