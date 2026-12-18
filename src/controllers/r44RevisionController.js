@@ -417,6 +417,51 @@ const r44RevisionController = {
   },
 
   /**
+   * POST /api/r44/revisores/proveedores/:proveedor_id/firma
+   * El revisor adjunta la firma (imagen en base64) en nombre del proveedor
+   * cuando este la envió por otro medio. Marca aceptación y fecha; NO cambia
+   * el estado. Rol: revisores/admin.
+   */
+  async cargarFirma(req, res, next) {
+    try {
+      const { R44Firma, R44RepresentanteLegal } = require('../models');
+      const { proveedor_id } = req.params;
+      const { base64 } = req.body || {};
+      if (!base64 || !String(base64).trim()) {
+        return res.status(400).json({ ok: false, error: 'No se adjuntó ninguna imagen de firma' });
+      }
+
+      const proveedor = await R44Proveedor.findByPk(proveedor_id, {
+        include: [{ model: R44RepresentanteLegal, as: 'representante_legal' }],
+      });
+      if (!proveedor) {
+        return res.status(404).json({ ok: false, error: 'Proveedor no encontrado' });
+      }
+
+      // Nombre/documento del firmante (el PDF también tiene fallback).
+      const esPN = proveedor.tipo_persona === 'natural';
+      const rl = proveedor.representante_legal;
+      const nombreFirmante = (rl && rl.nombres_apellidos) || (esPN ? proveedor.pn_nombre_completo : proveedor.pj_razon_social) || null;
+      const docFirmante = (rl && rl.numero_documento) || (esPN ? proveedor.pn_numero_documento : proveedor.pj_nit) || null;
+
+      const [firma] = await R44Firma.findOrCreate({ where: { proveedor_id: parseInt(proveedor_id, 10) } });
+      await firma.update({
+        firma_electronica:  base64,
+        nombre_firmante:    firma.nombre_firmante || nombreFirmante,
+        documento_firmante: firma.documento_firmante || docFirmante,
+        acepta_tratamiento: true,
+        acepta_declaracion: true,
+        fecha_firma:        new Date(),
+        ip_firma:           req.ip || req.headers['x-forwarded-for'] || null,
+      });
+
+      return res.json({ ok: true, message: 'Firma cargada correctamente' });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  /**
    * GET /api/r44/revisores/documentos/:id/descargar
    * Sirve el archivo adjunto (RUT, Cámara, Renta, Cédula) desde disco.
    * Solo revisores/admin. Se muestra inline (PDF/imagen) en el navegador.
