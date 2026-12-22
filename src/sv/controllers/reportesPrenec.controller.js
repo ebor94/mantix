@@ -6,6 +6,8 @@
  * deciden quién ve el historial de cada cliente. Su rango llega hasta 92 días.
  * Ventas (spec 2026-12-11): las ventas de los clientes que el usuario ve (sus grupos, o toda
  * el área), con rango hasta 366 días.
+ * Un asesor (spec 2026-12-22) ve solo Ventas y su Excel, con las ventas que se le cuentan; su id
+ * sale de la sesión. Las demás pestañas le siguen respondiendo 403.
  */
 const reportesPrenec = require('../services/reportesPrenec.service');
 const reporteSalas = require('../services/reporteSalas.service');
@@ -29,6 +31,8 @@ const RANGO_SALAS = {
 const DEMASIADOS = `Hay más de ${reporteSalas.TOPE_FILAS} servicios en el rango; acórtalo`;
 const DEMASIADAS_VENTAS = `Hay más de ${reporteVentas.TOPE_VENTAS} ventas en el rango; acórtalo`;
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+// Ventas y su Excel dejan entrar al asesor (spec 2026-12-22).
+const CON_ASESOR = { permitirAsesor: true };
 
 const prohibido = (res, mensaje) => fail(res, 403, ERROR_CODES.FORBIDDEN, mensaje);
 const invalido = (res, mensaje) => fail(res, 422, ERROR_CODES.VALIDATION_ERROR, mensaje);
@@ -37,15 +41,20 @@ const invalido = (res, mensaje) => fail(res, 422, ERROR_CODES.VALIDATION_ERROR, 
 const diasDelRango = (desde, hasta) => Math.round((Date.parse(hasta) - Date.parse(desde)) / DIA_MS) + 1;
 
 /**
- * Revisa el permiso y el rango. Devuelve { cat, grupos, desde, hasta }, o null si ya respondió.
- * grupos: null = toda el área. fuente: de dónde salen las fechas (query o, en el Excel, body).
+ * Revisa el permiso y el rango. Devuelve { cat, grupos, desde, hasta, asesorId }, o null si ya
+ * respondió. grupos: null = toda el área. asesorId: el asesor que ve lo suyo (solo con
+ * permitirAsesor); null para jefes y supervisores. fuente: de dónde salen las fechas (query o,
+ * en el Excel, body).
  */
 async function preparar(req, res, {
   fuente = req.query,
   maxDias = MAX_DIAS,
-  mensajeRango = `El rango no puede pasar de ${MAX_DIAS} días`
+  mensajeRango = `El rango no puede pasar de ${MAX_DIAS} días`,
+  permitirAsesor = false
 } = {}) {
-  if (!ROLES_SUPERVISORES.includes(req.user.rol?.rol_codigo)) {
+  // El id del asesor sale de la sesión (svAreaGuard), nunca del pedido.
+  const asesorId = permitirAsesor && req.scope?.asesorId ? Number(req.scope.asesorId) : null;
+  if (!asesorId && !ROLES_SUPERVISORES.includes(req.user.rol?.rol_codigo)) {
     prohibido(res, 'Solo jefes y supervisores ven los reportes');
     return null;
   }
@@ -66,10 +75,11 @@ async function preparar(req, res, {
     prohibido(res, 'Fuera de tu área');
     return null;
   }
-  const grupos = req.scope?.grupoId
+  // El asesor no se limita por grupo, solo por asesor.
+  const grupos = !asesorId && req.scope?.grupoId
     ? [...new Set([...(grupoIdsAccesibles(req.user) || []), req.scope.grupoId].map(Number))]
     : null;
-  return { cat, grupos, desde, hasta };
+  return { cat, grupos, desde, hasta, asesorId };
 }
 
 function registrar(tipo, req, p, total) {
@@ -145,9 +155,9 @@ async function salasExcel(req, res, next) {
 
 async function ventas(req, res, next) {
   try {
-    const p = await preparar(req, res);
+    const p = await preparar(req, res, CON_ASESOR);
     if (!p) return;
-    const r = await reporteVentas.ventas(p.cat, { grupos: p.grupos, desde: p.desde, hasta: p.hasta });
+    const r = await reporteVentas.ventas(p.cat, { grupos: p.grupos, desde: p.desde, hasta: p.hasta, asesorId: p.asesorId });
     if (r.demasiados) return invalido(res, DEMASIADAS_VENTAS);
     registrar('ventas', req, p, r.ventas.length);
     return ok(res, { desde: p.desde, hasta: p.hasta, total: r.ventas.length, ventas: r.ventas });
@@ -160,9 +170,9 @@ async function ventas(req, res, next) {
 // aplica el filtro de productos, que cambia los valores. El resumen lo arma el libro.
 async function ventasExcel(req, res, next) {
   try {
-    const p = await preparar(req, res, { fuente: req.body });
+    const p = await preparar(req, res, { ...CON_ASESOR, fuente: req.body });
     if (!p) return;
-    const r = await reporteVentas.ventas(p.cat, { grupos: p.grupos, desde: p.desde, hasta: p.hasta });
+    const r = await reporteVentas.ventas(p.cat, { grupos: p.grupos, desde: p.desde, hasta: p.hasta, asesorId: p.asesorId });
     if (r.demasiados) return invalido(res, DEMASIADAS_VENTAS);
     const { ids, agrupar_por: agruparPor, orden_resumen: orden, productos, filtros_texto: filtrosTexto } = req.body;
     const lista = filtrarProductos(reporteVentas.enOrden(r.ventas, ids), productos);

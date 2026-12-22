@@ -73,7 +73,6 @@ afterEach(cerrarTodos);
 
 describe('GET /reportes/prenec/ventas', () => {
   test.each([
-    ['ASESOR', ASESOR, 'Solo jefes y supervisores ven los reportes'],
     ['ADMIN_AREA de otra área', ADMIN_OTRA, 'Fuera de tu área']
   ])('%s → 403 sin consultar', async (_n, user, mensaje) => {
     const r = await pedirVentas(user);
@@ -89,7 +88,7 @@ describe('GET /reportes/prenec/ventas', () => {
     const r = await pedirVentas(user);
     expect(r.status).toBe(200);
     expect(r.body).toEqual({ success: true, data: { desde: '2026-12-01', hasta: '2026-12-11', total: 3, ventas: VENTAS } });
-    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos, desde: '2026-12-01', hasta: '2026-12-11' });
+    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos, desde: '2026-12-01', hasta: '2026-12-11', asesorId: null });
     expect(logger.info).toHaveBeenCalledWith('[REPORTE_PRENEC] tipo=ventas usr_id=7 desde=2026-12-01 hasta=2026-12-11 total=3');
   });
 
@@ -113,6 +112,32 @@ describe('GET /reportes/prenec/ventas', () => {
     expect(r.status).toBe(422);
     expect(r.body).toEqual({ success: false, error: 'VALIDATION_ERROR', message: 'Hay más de 3000 ventas en el rango; acórtalo' });
   });
+
+  test('ASESOR → 200 solo con sus ventas: su usr_id y sin grupos', async () => {
+    const r = await pedirVentas(ASESOR);
+    expect(r.status).toBe(200);
+    expect(r.body.data.total).toBe(3);
+    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: null, desde: '2026-12-01', hasta: '2026-12-11', asesorId: 7 });
+    expect(logger.info).toHaveBeenCalledWith('[REPORTE_PRENEC] tipo=ventas usr_id=7 desde=2026-12-01 hasta=2026-12-11 total=3');
+  });
+
+  test('un asesor_id en el pedido no cambia el asesor: sale de la sesión', async () => {
+    const r = await pedirVentas(ASESOR, `${RANGO}&asesor_id=99`);
+    expect(r.status).toBe(200);
+    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: null, desde: '2026-12-01', hasta: '2026-12-11', asesorId: 7 });
+  });
+
+  test('un ADMIN_AREA que manda asesor_id sigue viendo toda el área', async () => {
+    await pedirVentas(ADMIN, `${RANGO}&asesor_id=99`);
+    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: null, desde: '2026-12-01', hasta: '2026-12-11', asesorId: null });
+  });
+
+  test('un ASESOR de otra área → 403 sin consultar', async () => {
+    const r = await pedirVentas(usuario('ASESOR', { usr_area_id: 2, usr_grupo_id: 2 }));
+    expect(r.status).toBe(403);
+    expect(r.body).toEqual({ success: false, error: 'FORBIDDEN', message: 'Fuera de tu área' });
+    expect(svc.ventas).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /reportes/prenec/ventas/excel', () => {
@@ -126,7 +151,7 @@ describe('POST /reportes/prenec/ventas/excel', () => {
     expect(r.headers['content-disposition']).toBe('attachment; filename="ventas-prenec-2026-12-01-a-2026-12-11.xlsx"');
     expect(r.headers['cache-control']).toBe('no-store');
     expect(r.body.toString()).toBe('libro');
-    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: null, desde: '2026-12-01', hasta: '2026-12-11' });
+    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: null, desde: '2026-12-01', hasta: '2026-12-11', asesorId: null });
     expect(excel.escribir).toHaveBeenCalledWith({
       desde: '2026-12-01', hasta: '2026-12-11',
       ventas: [VENTA(1, [ITEM(5, 'Lotes', 1000000)]), VENTA(2, [ITEM(5, 'Lotes', 2400000)])],
@@ -150,7 +175,7 @@ describe('POST /reportes/prenec/ventas/excel', () => {
 
   test('el SUPERVISOR descarga solo con sus grupos', async () => {
     await pedirExcel(SUPERVISOR, BODY);
-    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: [1, 11], desde: '2026-12-01', hasta: '2026-12-11' });
+    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: [1, 11], desde: '2026-12-01', hasta: '2026-12-11', asesorId: null });
   });
 
   test('si no queda ninguna venta responde 422 sin escribir el libro', async () => {
@@ -187,10 +212,11 @@ describe('POST /reportes/prenec/ventas/excel', () => {
     expect(r.status).toBe(200);
   });
 
-  test('ASESOR → 403', async () => {
+  test('el ASESOR descarga solo sus ventas', async () => {
     const r = await pedirExcel(ASESOR, BODY);
-    expect(r.status).toBe(403);
-    expect(json(r).message).toBe('Solo jefes y supervisores ven los reportes');
+    expect(r.status).toBe(200);
+    expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: null, desde: '2026-12-01', hasta: '2026-12-11', asesorId: 7 });
+    expect(excel.escribir.mock.calls[0][0].ventas).toEqual([VENTAS[2], VENTAS[0]]);
   });
 
   test('un rango de 367 días responde 422', async () => {
