@@ -146,3 +146,21 @@ describe('reporteVentas.enOrden', () => {
     expect(svc.enOrden(lista, [3, 99, '1'])).toEqual([{ venta_id: 3 }, { venta_id: 1 }]);
   });
 });
+
+describe('reporteVentas.ventas de un asesor (spec 2026-12-22)', () => {
+  test('con asesorId trae solo las ventas que se le cuentan a ese asesor', async () => {
+    responder({ ventas: [FILA(1)], items: [ITEM(1, 5, 'Lote', 'Lotes', 1, '1000000.00')] });
+    const r = await svc.ventas(CAT, { ...RANGO, asesorId: 12 });
+    const [sql, opciones] = llamada(VENTAS);
+    expect(sql).toMatch(/v\.venta_asesor_id = :asesorId/);
+    expect(sql).not.toMatch(/prosp_grupo_id IN/);
+    expect(opciones.replacements).toMatchObject({ areaId: 1, desde: '2026-12-01', hasta: '2026-12-11', asesorId: 12 });
+    expect(r.ventas.map((v) => v.venta_id)).toEqual([1]);
+  });
+
+  test('sin asesorId la consulta no filtra por asesor', async () => {
+    responder();
+    await svc.ventas(CAT, RANGO);
+    expect(llamada(VENTAS)[0]).not.toMatch(/venta_asesor_id = :asesorId/);
+  });
+});

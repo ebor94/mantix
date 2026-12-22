@@ -2,7 +2,7 @@
  * sv/services/reporteVentas.service.js — ventas de Prenecesidad de un rango para el reporte de
  * ventas (spec 2026-12-11): cada venta no anulada con su cliente, asesor, grupo, fuente, punto,
  * canal, origen y productos. Solo lee, con SQL directo y dos consultas para todo el rango.
- * El permiso, el rango y los grupos los revisa el controlador. La fuente, el punto, el grupo y
+ * El permiso, el rango, los grupos y el asesor los decide el controlador. La fuente, el punto, el grupo y
  * la lista son los de hoy del cliente; el asesor es a quien se le cuenta la venta.
  */
 const { QueryTypes } = require('sequelize');
@@ -86,13 +86,15 @@ const ventaDe = (x, items) => ({
 /**
  * Ventas no anuladas de Prenecesidad con venta_fecha entre desde y hasta (AAAA-MM-DD), de la
  * más reciente a la más antigua. grupos: null = toda el área; si no, solo clientes de esos
- * grupos. Con más de TOPE_VENTAS devuelve { demasiados: true }; si no, { ventas }.
+ * grupos. asesorId: solo las ventas que se le cuentan a ese asesor (spec 2026-12-22).
+ * Con más de TOPE_VENTAS devuelve { demasiados: true }; si no, { ventas }.
  */
-async function ventas(cat, { grupos = null, desde, hasta }) {
+async function ventas(cat, { grupos = null, desde, hasta, asesorId = null }) {
   if (grupos && !grupos.length) return { ventas: [] };
   const condiciones = ['v.venta_anulada = 0', 'v.venta_area_id = :areaId', 'v.venta_fecha BETWEEN :desde AND :hasta'];
   if (grupos) condiciones.push('p.prosp_grupo_id IN (:grupos)');
-  const filas = await ventasDelRango(condiciones, { areaId: cat.areaId, desde, hasta, grupos, tope: TOPE_VENTAS + 1 });
+  if (asesorId) condiciones.push('v.venta_asesor_id = :asesorId');
+  const filas = await ventasDelRango(condiciones, { areaId: cat.areaId, desde, hasta, grupos, asesorId, tope: TOPE_VENTAS + 1 });
   if (filas.length > TOPE_VENTAS) return { demasiados: true };
   if (!filas.length) return { ventas: [] };
 
