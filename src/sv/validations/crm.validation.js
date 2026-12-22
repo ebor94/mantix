@@ -80,7 +80,9 @@ const prospectos = {
     q:          Joi.string().min(2),
     filtro_rapido: Joi.string().valid('urgentes', 'hoy', 'proximas', 'sin_gestion', 'cerrados'),
     prox_gestion_fecha: diaISO,
-    prox_gestion_mes:   Joi.string().pattern(/^\d{4}-\d{2}$/)
+    prox_gestion_mes:   Joi.string().pattern(/^\d{4}-\d{2}$/),
+    // Solo clientes que aún requieren gestión: la agenda de Prenecesidad (spec 2026-12-22)
+    solo_pendientes:    Joi.boolean()
   }),
   panelDia: Joi.object({
     asesor_id:  Joi.number().integer(),

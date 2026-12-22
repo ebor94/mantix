@@ -13,6 +13,7 @@ const logger = require('../../utils/logger');
 const { registrarCambios, textoProductos } = require('./cambiosDatos.service');
 const { AREAS } = require('../config/constants');
 const { ESTADO_DESCARTADO } = require('../utils/motivosNoCompra');
+const { estadosNoFinales } = require('../utils/estadosNoFinales');
 
 // Datos del prospecto que quedan en el registro de cambios. La próxima gestión no:
 // ya deja rastro en las gestiones y cambia con cada agendamiento.
@@ -116,6 +117,12 @@ async function list({ scope, filtros = {}, page = 1, limit = 20 }) {
   }
 
   if (filtros.filtro_rapido) applyFiltroRapido(where, filtros.filtro_rapido);
+  // Solo clientes que aún requieren gestión (spec 2026-12-22): lo pide la agenda de
+  // Prenecesidad para listar lo mismo que cuenta su calendario. Va en Op.and para no
+  // pisar otro filtro de estado.
+  if (filtros.solo_pendientes === true || filtros.solo_pendientes === 'true') {
+    where[Op.and] = [...(where[Op.and] || []), { prosp_estado_id: { [Op.in]: estadosNoFinales() } }];
+  }
 
   const offset = (parseInt(page) - 1) * parseInt(limit);
 
