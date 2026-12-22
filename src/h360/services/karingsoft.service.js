@@ -891,7 +891,9 @@ async function resumenServicios(contratos, { conContratante = false } = {}) {
    Una sola petición con cinco consultas sobre el mismo @p_orden; se leen los
    recordsets en este orden: encabezado, lote o bóveda, exhumaciones, cremación
    y responsables. Los JOIN y los WHERE son los de la consulta que pasó el
-   usuario. Solo se leen los datos útiles para vender: ni la causa del deceso,
+   usuario. Las exhumaciones siguen además los lotes hallados por la cédula
+   del fallecido, igual que el lote o bóveda, y traen su vínculo (spec
+   2026-12-22). Solo se leen los datos útiles para vender: ni la causa del deceso,
    ni el certificado, ni padre, madre, estado civil, escolaridad, profesión u
    ocupación, ni los servicios ni las operaciones de la orden. Cada lista trae
    como máximo TOPE_PARQUE filas. */
