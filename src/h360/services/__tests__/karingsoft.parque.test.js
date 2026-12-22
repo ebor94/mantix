@@ -40,7 +40,7 @@ const LOTE = {
   vinculo: 'orden', ubicacion: 'B-12', acomodacion: 'PRIMER NIVEL', fecha: '2026-12-15', servicio: 'INHUMACION',
   inicia: '2026-12-15', termina: '2030-12-15', nombres_propietario: 'MARTA GOMEZ RUIZ', numero_contrato: ' ', contrato: 'C-77',
 }
-const EXHUMACION = { fecha: '2031-01-15', procedimiento: 'TRASLADO A OSARIO', observaciones: ' Con la familia ' }
+const EXHUMACION = { vinculo: 'orden', fecha: '2031-01-15', procedimiento: 'TRASLADO A OSARIO', observaciones: ' Con la familia ' }
 const CREMACION = { fecha: '2026-12-16', destino_cenizas: 'OSARIO 4', nombres_reclama_cenizas: 'LUIS GOMEZ', fecha_reclama_cenizas: '2026-12-18' }
 const RESPONSABLE = { nombres_responsable: 'LUIS GOMEZ ', telefonos_responsable: '3109876543', parentesco: 'HIJO', email: '' }
 
@@ -89,7 +89,8 @@ describe('ordenParque', () => {
     await ks.ordenParque('024132')
     const sql = plano(consultas[0].sql)
     expect(sql).toContain('e.procedicmiento_seguir AS procedimiento')
-    expect(sql).toContain('WHERE e.orden_servicio_parque = @p_orden OR e.activo_uso IN (SELECT l.activo_uso FROM lotes_usos l WHERE l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden)')
+    expect(sql).toContain('WHERE e.orden_servicio_parque = @p_orden OR e.activo_uso IN (SELECT l.activo_uso FROM lotes_usos l WHERE l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden OR l.id_fallecido IN (SELECT o.id_fallecido FROM salas_ordenes o WHERE o.orden_servicio = @p_orden AND o.tipo = 1 AND o.id_fallecido > 0)) ORDER BY e.fecha')
+    expect(sql).toContain("CASE WHEN e.orden_servicio_parque = @p_orden OR e.activo_uso IN (SELECT l.activo_uso FROM lotes_usos l WHERE l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden) THEN 'orden' ELSE 'cedula' END AS vinculo")
     expect(sql).toContain('WHERE c.orden_servicio = @p_orden OR c.orden_servicio_parque = @p_orden')
     expect(sql).toContain('FROM salas_ordenes_responsables r WHERE r.orden_servicio = @p_orden ORDER BY r.nombres_responsable')
   })
@@ -120,7 +121,7 @@ describe('ordenParque', () => {
         vinculo: 'orden', ubicacion: 'B-12', acomodacion: 'PRIMER NIVEL', fecha: '2026-12-15', servicio: 'INHUMACION',
         inicia: '2026-12-15', termina: '2030-12-15', propietario: 'MARTA GOMEZ RUIZ', contrato: 'C-77',
       }],
-      exhumaciones: [{ fecha: '2031-01-15', procedimiento: 'TRASLADO A OSARIO', observaciones: 'Con la familia' }],
+      exhumaciones: [{ vinculo: 'orden', fecha: '2031-01-15', procedimiento: 'TRASLADO A OSARIO', observaciones: 'Con la familia' }],
       cremaciones: [{ fecha: '2026-12-16', destino_cenizas: 'OSARIO 4', nombres_reclama_cenizas: 'LUIS GOMEZ', fecha_reclama_cenizas: '2026-12-18' }],
       responsables: [{ nombre: 'LUIS GOMEZ', telefono: '3109876543', parentesco: 'HIJO', email: null }],
     })
@@ -130,6 +131,12 @@ describe('ordenParque', () => {
     conjuntos = [[CABECERA], [{ ...LOTE, numero_contrato: 'N-1' }, { ...LOTE, vinculo: 'cedula', numero_contrato: null }], [], [], []]
     const r = await ks.ordenParque('024132')
     expect(r.lotes.map(l => [l.vinculo, l.contrato])).toEqual([['orden', 'N-1'], ['cedula', 'C-77']])
+  })
+
+  test('la exhumación de un lote por cédula sale con vínculo cedula; cualquier otro valor es orden', async () => {
+    conjuntos = [[CABECERA], [], [EXHUMACION, { ...EXHUMACION, vinculo: 'cedula' }, { ...EXHUMACION, vinculo: null }], [], []]
+    const r = await ks.ordenParque('024132')
+    expect(r.exhumaciones.map(e => e.vinculo)).toEqual(['orden', 'cedula', 'orden'])
   })
 
   test('sin descripción del destino final se usa el código de inhumación traducido', async () => {

@@ -949,13 +949,19 @@ const CONSULTA_PARQUE = `
    ORDER BY l.fecha;
 
   SELECT TOP ${TOPE_PARQUE}
+         CASE WHEN e.orden_servicio_parque = @p_orden
+                OR e.activo_uso IN (SELECT l.activo_uso FROM lotes_usos l
+                                     WHERE l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden)
+              THEN 'orden' ELSE 'cedula' END             AS vinculo,
          CONVERT(varchar(10), e.fecha, 23)               AS fecha,
          e.procedicmiento_seguir AS procedimiento,
          e.observaciones                                 AS observaciones
     FROM lotes_usos_exumaciones e
    WHERE e.orden_servicio_parque = @p_orden
       OR e.activo_uso IN (SELECT l.activo_uso FROM lotes_usos l
-                           WHERE l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden)
+                           WHERE l.orden_servicio = @p_orden OR l.orden_servicio_parque = @p_orden
+                              OR l.id_fallecido IN (SELECT o.id_fallecido FROM salas_ordenes o
+                                                     WHERE o.orden_servicio = @p_orden AND o.tipo = 1 AND o.id_fallecido > 0))
    ORDER BY e.fecha;
 
   SELECT TOP ${TOPE_PARQUE}
@@ -1043,6 +1049,7 @@ async function ordenParque(numero) {
     orden: armarOrdenParque(cabecera[0]),
     lotes: lotes.map(armarLoteParque),
     exhumaciones: exhumaciones.map(f => ({
+      vinculo: f.vinculo === 'cedula' ? 'cedula' : 'orden',
       fecha: textoONull(f.fecha),
       procedimiento: textoONull(f.procedimiento),
       observaciones: textoONull(f.observaciones),
