@@ -81,6 +81,24 @@ describe('homenajesSala.repo', () => {
     expect(opts.type).toBe('SELECT');
   });
 
+  test('solicitanteDeContrato toma la asistencia más reciente del contrato con nombre o teléfono', async () => {
+    sequelize.query.mockResolvedValue([{ nombre_contacto: 'ANA RUIZ', telefono_contacto: '3001112233' }]);
+    expect(await repo.solicitanteDeContrato('42662')).toEqual({ nombre_contacto: 'ANA RUIZ', telefono_contacto: '3001112233' });
+    const [sql, opts] = sequelize.query.mock.calls[0];
+    const plano = sql.replace(/\s+/g, ' ');
+    expect(plano).toMatch(/SELECT a\.nombre_contacto, a\.telefono_contacto FROM asistencias a/);
+    expect(plano).toMatch(/WHERE a\.contrato = :contrato/);
+    expect(plano).toMatch(/TRIM\(COALESCE\(a\.nombre_contacto, ''\)\) <> '' OR TRIM\(COALESCE\(a\.telefono_contacto, ''\)\) <> ''/);
+    expect(plano).toMatch(/ORDER BY a\.id DESC LIMIT 1/);
+    expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/i);
+    expect(opts).toEqual({ replacements: { contrato: '42662' }, type: 'SELECT' });
+  });
+
+  test('solicitanteDeContrato sin asistencias con datos devuelve null', async () => {
+    sequelize.query.mockResolvedValue([]);
+    expect(await repo.solicitanteDeContrato('42662')).toBeNull();
+  });
+
   test('registradosEntre trae los servicios del rango, en curso o terminados, con tope', async () => {
     sequelize.query.mockResolvedValue([{ id: 3 }]);
     await expect(repo.registradosEntre('2026-12-01 00:00:00', '2026-12-10 23:59:59', 2001)).resolves.toEqual([{ id: 3 }]);

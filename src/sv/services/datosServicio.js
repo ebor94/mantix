@@ -116,23 +116,36 @@ async function armar(homenajes) {
   return { erp_error: erp.error, servicios };
 }
 
+// El contacto de la asistencia de H360 (el solicitante) como { nombre, telefono }:
+// recortados, el nombre sin espacios repetidos; null si no queda ningún dato.
+function solicitanteDe(fila) {
+  const nombre = textoONull(String(fila?.nombre_contacto ?? '').replace(/\s+/g, ' '));
+  const telefono = textoONull(fila?.telefono_contacto);
+  return nombre || telefono ? { nombre, telefono } : null;
+}
+
 /**
  * Datos del servicio de la orden que el asesor anotó en el prospecto, con las
- * mismas reglas que las tarjetas de salas, más el contratante de la orden en el
- * ERP. `contrato` llega limpio (utils/ordenServicio). `encontrada` dice si el
- * ERP conoce la orden; es null cuando el ERP no respondió.
+ * mismas reglas que las tarjetas de salas, y quiénes (spec 2026-12-22): el ser
+ * querido y el contratante de la orden en el ERP, y el solicitante (contacto de
+ * la asistencia en H360). Nunca se mezclan. `contrato` llega limpio
+ * (utils/ordenServicio). `encontrada` dice si el ERP conoce la orden; es null
+ * cuando el ERP no respondió.
  */
 async function deContrato(contrato) {
-  const [exequias, erp] = await Promise.all([
+  const [exequias, erp, contacto] = await Promise.all([
     repo.asistenciasConContrato(contrato).then((ids) => repo.exequiasDe(ids)),
-    leerErp([contrato], LECTURA_PROSPECTO)
+    leerErp([contrato], LECTURA_PROSPECTO),
+    repo.solicitanteDeContrato(contrato)
   ]);
   const orden = erp.resumen[contrato] || null;
   return {
     erp_error: erp.error,
     encontrada: erp.error ? null : !!orden,
     servicio: servicioDe(orden, exequias.map(exequiaH360)),
-    contratante: orden?.contratante ?? null
+    ser_querido: orden?.ser_querido ?? null,
+    contratante: orden?.contratante ?? null,
+    solicitante: solicitanteDe(contacto)
   };
 }
 

@@ -30,9 +30,11 @@ const FILAS = {
 const DATOS = {
   erp_error: null, encontrada: true,
   servicio: { tipo_servicio: 'Completos', convenio: 'Planes Integral', destino_final: null, observaciones: null, exequias: [] },
-  contratante: { nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' }
+  ser_querido: 'PEREZ GOMEZ LUIS',
+  contratante: { nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' },
+  solicitante: { nombre: 'ANA RUIZ', telefono: '3001112233' }
 };
-const SIN_ORDEN = { contrato: null, encontrada: null, erp_error: null, servicio: null, contratante: null };
+const SIN_ORDEN = { contrato: null, encontrada: null, erp_error: null, servicio: null, ser_querido: null, contratante: null, solicitante: null };
 
 function app(user) {
   const router = express.Router();
@@ -67,7 +69,7 @@ describe('GET /prospectos/:id/orden-servicio', () => {
 
   test('el rastro no lleva número de contrato, nombre ni teléfono', async () => {
     await get(ASESOR, 100);
-    expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/42662|MARTA|3001234567/);
+    expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/42662|MARTA|3001234567|PEREZ|ANA RUIZ|3001112233/);
   });
 
   test('si el ERP falla (encontrada null) el rastro lo dice', async () => {

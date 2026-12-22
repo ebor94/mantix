@@ -96,7 +96,7 @@ async function ordenServicio(req, res, next) {
 
     const contrato = ordenServicioValida(p.prosp_orden_servicio);
     if (!contrato) {
-      return ok(res, { contrato: null, encontrada: null, erp_error: null, servicio: null, contratante: null });
+      return ok(res, { contrato: null, encontrada: null, erp_error: null, servicio: null, ser_querido: null, contratante: null, solicitante: null });
     }
     const datos = await datosServicio.deContrato(contrato);
     // Deja rastro de quién consultó los datos de una orden del ERP (solo identificadores).

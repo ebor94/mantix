@@ -68,6 +68,22 @@ async function asistenciasConContrato(contrato) {
   return filas.map((f) => f.id);
 }
 
+// Contacto de la asistencia más reciente de Homenajes360 con ese contrato que tenga
+// nombre o teléfono: el solicitante de la tarjeta de la orden en la ficha del cliente
+// (spec 2026-12-22). Devuelve la fila o null.
+async function solicitanteDeContrato(contrato) {
+  const filas = await sequelize.query(
+    `SELECT a.nombre_contacto, a.telefono_contacto
+       FROM asistencias a
+      WHERE a.contrato = :contrato
+        AND (TRIM(COALESCE(a.nombre_contacto, '')) <> '' OR TRIM(COALESCE(a.telefono_contacto, '')) <> '')
+      ORDER BY a.id DESC
+      LIMIT 1`,
+    { replacements: { contrato }, type: QueryTypes.SELECT }
+  );
+  return filas[0] || null;
+}
+
 // Servicios que ingresaron a sala en el rango, en curso o terminados, para el reporte de
 // salas de velación (spec 2026-12-10). El ingreso sale como texto: con el typeCast de
 // config/database.js un DATETIME llegaría como Date y se correría de hora al serializarse.
@@ -93,4 +109,4 @@ function estaEnCurso(fila) {
   return !!fila && fila.estado !== ESTADO_FINALIZADO;
 }
 
-module.exports = { listarEnCurso, obtener, exequiasDe, asistenciasConContrato, registradosEntre, estaEnCurso };
+module.exports = { listarEnCurso, obtener, exequiasDe, asistenciasConContrato, solicitanteDeContrato, registradosEntre, estaEnCurso };

@@ -1,4 +1,4 @@
-jest.mock('../src/sv/services/homenajesSala.repo', () => ({ exequiasDe: jest.fn(), asistenciasConContrato: jest.fn() }));
+jest.mock('../src/sv/services/homenajesSala.repo', () => ({ exequiasDe: jest.fn(), asistenciasConContrato: jest.fn(), solicitanteDeContrato: jest.fn() }));
 jest.mock('../src/h360/services/karingsoft.service', () => ({
   ...jest.requireActual('../src/h360/services/karingsoft.service'),
   configurado: jest.fn(),
@@ -33,6 +33,7 @@ beforeEach(() => {
   ks.resumenServicios.mockResolvedValue({});
   repo.exequiasDe.mockResolvedValue([]);
   repo.asistenciasConContrato.mockResolvedValue([]);
+  repo.solicitanteDeContrato.mockResolvedValue(null);
 });
 
 describe('datosServicio.armar', () => {
@@ -204,7 +205,9 @@ describe('datosServicio.deContrato', () => {
     expect(r).toEqual({
       erp_error: null,
       encontrada: true,
+      ser_querido: null,
       contratante: CONTRATANTE,
+      solicitante: null,
       servicio: {
         tipo_servicio: 'PLAN EXEQUIAL', convenio: 'COOMEVA',
         destino_final: { tipo: 'Inhumación', lugar: 'JARDINES LOS OLIVOS' },
@@ -294,12 +297,59 @@ describe('datosServicio.deContrato', () => {
     }
   });
 
-  test('el servicio de la ficha no trae el ser querido ni el contratante de la orden', async () => {
+  test('el servicio de la ficha no trae el ser querido, ni el contratante, ni el solicitante', async () => {
     ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ ser_querido: 'PEREZ GOMEZ LUIS', contratante: CONTRATANTE }) });
+    repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: 'ANA RUIZ', telefono_contacto: '3001112233' });
     const r = await datosServicio.deContrato('42662');
     expect(r.servicio).not.toHaveProperty('ser_querido');
     expect(r.servicio).not.toHaveProperty('contratante');
+    expect(r.servicio).not.toHaveProperty('solicitante');
     expect(r.contratante).toEqual(CONTRATANTE);
+  });
+
+  test('ser querido del ERP y solicitante de la asistencia de H360 (spec 2026-12-22)', async () => {
+    ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ ser_querido: 'PEREZ GOMEZ LUIS', contratante: CONTRATANTE }) });
+    repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: '  ANA   RUIZ ', telefono_contacto: ' 3001112233 ' });
+    const r = await datosServicio.deContrato('42662');
+    expect(repo.solicitanteDeContrato).toHaveBeenCalledWith('42662');
+    expect(r.ser_querido).toBe('PEREZ GOMEZ LUIS');
+    expect(r.contratante).toEqual(CONTRATANTE);
+    expect(r.solicitante).toEqual({ nombre: 'ANA RUIZ', telefono: '3001112233' });
+  });
+
+  test('el solicitante sale aunque el ERP no conozca la orden o falle', async () => {
+    repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: 'ANA RUIZ', telefono_contacto: null });
+    const noConoce = await datosServicio.deContrato('42662');
+    expect(noConoce).toMatchObject({
+      encontrada: false, ser_querido: null, contratante: null, solicitante: { nombre: 'ANA RUIZ', telefono: null }
+    });
+    ks.resumenServicios.mockRejectedValue(new Error('Failed to connect'));
+    const caido = await datosServicio.deContrato('42662');
+    expect(caido).toMatchObject({
+      erp_error: ERP_ERROR, encontrada: null, ser_querido: null, contratante: null, solicitante: { nombre: 'ANA RUIZ', telefono: null }
+    });
+  });
+
+  test('solicitante con solo teléfono: nombre null; sin datos: null', async () => {
+    repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: '   ', telefono_contacto: '3001112233' });
+    expect((await datosServicio.deContrato('42662')).solicitante).toEqual({ nombre: null, telefono: '3001112233' });
+    repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: ' ', telefono_contacto: null });
+    expect((await datosServicio.deContrato('42662')).solicitante).toBeNull();
+    repo.solicitanteDeContrato.mockResolvedValue(null);
+    expect((await datosServicio.deContrato('42662')).solicitante).toBeNull();
+  });
+
+  test('si falla la lectura del solicitante en H360, el error sube', async () => {
+    repo.solicitanteDeContrato.mockRejectedValue(new Error('db caída'));
+    await expect(datosServicio.deContrato('42662')).rejects.toThrow('db caída');
+  });
+
+  test('el log no lleva el ser querido ni el solicitante', async () => {
+    ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ ser_querido: 'PEREZ GOMEZ LUIS', contratante: CONTRATANTE }) });
+    repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: 'ANA RUIZ', telefono_contacto: '3001112233' });
+    await datosServicio.deContrato('42662');
+    const todo = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
+    expect(todo).not.toMatch(/PEREZ|ANA RUIZ|3001112233/);
   });
 });
 
