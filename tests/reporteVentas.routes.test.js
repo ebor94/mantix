@@ -73,7 +73,11 @@ afterEach(cerrarTodos);
 
 describe('GET /reportes/prenec/ventas', () => {
   test.each([
-    ['ADMIN_AREA de otra área', ADMIN_OTRA, 'Fuera de tu área']
+    ['ADMIN_AREA de otra área', ADMIN_OTRA, 'Fuera de tu área'],
+    // Ni jefe ni asesor: sin asesorId en la sesión, sigue sin entrar (spec 2026-12-22).
+    ['un rol que no es jefe ni asesor', usuario('OTRO'), 'Solo jefes y supervisores ven los reportes'],
+    // AGENTE_SVC trae asesorId, pero sin Prenecesidad no pasa la revisión del área.
+    ['AGENTE_SVC de otra área', usuario('AGENTE_SVC', { usr_area_id: 2, usr_grupo_id: 2 }), 'Fuera de tu área']
   ])('%s → 403 sin consultar', async (_n, user, mensaje) => {
     const r = await pedirVentas(user);
     expect(r.status).toBe(403);
@@ -217,6 +221,13 @@ describe('POST /reportes/prenec/ventas/excel', () => {
     expect(r.status).toBe(200);
     expect(svc.ventas).toHaveBeenCalledWith(CAT, { grupos: null, desde: '2026-12-01', hasta: '2026-12-11', asesorId: 7 });
     expect(excel.escribir.mock.calls[0][0].ventas).toEqual([VENTAS[2], VENTAS[0]]);
+  });
+
+  test('un rol que no es jefe ni asesor → 403 sin consultar', async () => {
+    const r = await pedirExcel(usuario('OTRO'), BODY);
+    expect(r.status).toBe(403);
+    expect(json(r).message).toBe('Solo jefes y supervisores ven los reportes');
+    expect(svc.ventas).not.toHaveBeenCalled();
   });
 
   test('un rango de 367 días responde 422', async () => {
