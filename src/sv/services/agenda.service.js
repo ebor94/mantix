@@ -7,7 +7,7 @@
  *
  *   listarDia({ asesorId, fecha, scope, actor }):
  *     Combina en una sola respuesta cronológica:
- *       - Prospectos con prosp_prox_gestion_fecha = fecha
+ *       - Prospectos pendientes (estado no final, spec 2026-12-22) con prosp_prox_gestion_fecha = fecha
  *       - Eventos de sv_org_eventos_agenda donde el asesor es dueño O
  *         asistente activo (sv_org_eventos_asistentes con eva_activo=1),
  *         y el rango [evento_fecha_hora, evento_fecha_fin] cubre la fecha.
@@ -15,6 +15,7 @@
  *   listarMes({ asesorId, anio, mes, ... }):
  *     Agregado por día → { 'YYYY-MM-DD': { gestiones, eventos, total } }
  *     Cuenta un evento cada día que cae dentro del rango.
+ *     Solo cuenta prospectos pendientes, igual que listarDia.
  *
  *   Permisos:
  *     - asesor: solo ve su propia agenda (asesorId forzado a su usr_id).
@@ -26,6 +27,7 @@ const {
   SvEventoAsistente, SvUsuario
 } = require('../models');
 const { grupoIdsAccesibles, usuariosAccesibles } = require('../utils/acceso');
+const { estadosNoFinales } = require('../utils/estadosNoFinales');
 const { ROLES } = require('../config/constants');
 
 function esAsesor(actor) {
@@ -63,7 +65,9 @@ async function listarDia({ asesorId, fecha, actor }) {
 
   const whereProsp = {
     prosp_prox_gestion_fecha: dia,
-    prosp_activo: 1
+    prosp_activo: 1,
+    // Solo clientes que aún requieren gestión (spec 2026-12-22)
+    prosp_estado_id: { [Op.in]: estadosNoFinales() }
   };
   if (usrId) whereProsp.prosp_asesor_id = usrId;
   else {
@@ -188,7 +192,9 @@ async function listarMes({ asesorId, anio, mes, actor }) {
 
   const whereProsp = {
     prosp_prox_gestion_fecha: { [Op.between]: [inicio, fin] },
-    prosp_activo: 1
+    prosp_activo: 1,
+    // Solo clientes que aún requieren gestión (spec 2026-12-22)
+    prosp_estado_id: { [Op.in]: estadosNoFinales() }
   };
   if (usrId) whereProsp.prosp_asesor_id = usrId;
   else {
