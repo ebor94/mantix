@@ -7,6 +7,7 @@ const { validate } = require('../middleware/validate');
 router.get('/dashboard',  validate(v.reportes.dashboard, 'query'), ctrl.dashboard);
 router.get('/equipo',     validate(v.reportes.equipo, 'query'),    ctrl.equipo);
 router.get('/equipo/gestiones', validate(v.reportes.equipoGestiones, 'query'), ctrl.equipoGestiones);
+router.get('/equipo/vencidas', validate(v.reportes.equipoVencidas, 'query'), ctrl.equipoVencidas);
 router.get('/asesor/:id', validate(v.reportes.asesor, 'query'),    ctrl.asesor);
 
 // Reportes de Prenecesidad (spec 2026-12-09)

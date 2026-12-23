@@ -216,6 +216,13 @@ const reportes = {
     page:      Joi.number().integer().min(1).default(1),
     limit:     Joi.number().integer().min(1).max(100).default(20)
   }),
+  // Clientes vencidos de un asesor en un grupo del panel (spec 2026-12-23).
+  equipoVencidas: Joi.object({
+    asesor_id: Joi.number().integer().min(1).required(),
+    grupo_id:  Joi.number().integer().min(1).required(),
+    page:      Joi.number().integer().min(1).default(1),
+    limit:     Joi.number().integer().min(1).max(50).default(20)
+  }),
   // Reportes de Prenecesidad (spec 2026-12-09). El rango se completa y se revisa en el controlador.
   prenecNuevos: Joi.object({
     desde:     diaISO,

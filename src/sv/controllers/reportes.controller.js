@@ -118,4 +118,23 @@ async function equipoGestiones(req, res, next) {
   }
 }
 
-module.exports = { dashboard, asesor, equipo, equipoGestiones };
+// Clientes vencidos de un asesor en un grupo (spec 2026-12-23): los mismos que cuenta `equipo`.
+// El acceso al asesor es el de la lista de gestiones; el grupo, el del panel (JEFE_PAP, siempre el PAP).
+async function equipoVencidas(req, res, next) {
+  try {
+    const rol = rolDe(req.user);
+    if (!ROLES_SUPERVISORES.includes(rol)) return prohibido(res, 'Solo SUPERVISOR+ pueden ver el equipo');
+    const { asesor_id: asesorId, page, limit } = req.query;
+    if (!(await asesorAlAlcance(req.user, asesorId))) return prohibido(res, 'Fuera de tu alcance');
+    let grupoId = req.query.grupo_id;
+    if (rol === ROLES.JEFE_PAP) grupoId = GRUPO_PAP_ID;
+    else if (!(await grupoAlAlcance(req, res, grupoId))) return;
+    const r = await reportes.vencidasDeAsesor(asesorId, grupoId, { page, limit });
+    logger.info(`[REPORTE_EQUIPO_VENCIDAS] usr_id=${req.user.usr_id} asesor_id=${asesorId} grupo_id=${grupoId} total=${r.total}`);
+    return ok(res, r);
+  } catch (e) {
+    return next(e);
+  }
+}
+
+module.exports = { dashboard, asesor, equipo, equipoGestiones, equipoVencidas };

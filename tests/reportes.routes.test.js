@@ -1,7 +1,7 @@
 /** Quién puede ver cada reporte, con el svAreaGuard, el validate y el acceso.js reales. */
 jest.mock('../src/utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../src/sv/models', () => ({ SvUsuario: { findAll: jest.fn() }, SvGrupo: { findByPk: jest.fn() } }));
-jest.mock('../src/sv/services/reportes.service', () => ({ dashboardArea: jest.fn(), reporteAsesor: jest.fn(), reporteEquipo: jest.fn(), gestionesDeAsesor: jest.fn() }));
+jest.mock('../src/sv/services/reportes.service', () => ({ dashboardArea: jest.fn(), reporteAsesor: jest.fn(), reporteEquipo: jest.fn(), gestionesDeAsesor: jest.fn(), vencidasDeAsesor: jest.fn() }));
 
 const express = require('express');
 const request = require('supertest');
@@ -66,6 +66,7 @@ beforeEach(() => {
   reportes.reporteAsesor.mockResolvedValue({ totales: {} });
   reportes.reporteEquipo.mockResolvedValue({ asesores: [] });
   reportes.gestionesDeAsesor.mockResolvedValue({ total: 4, items: [] });
+  reportes.vencidasDeAsesor.mockResolvedValue({ total: 3, items: [] });
 });
 afterEach(cerrarTodos);
 
@@ -344,6 +345,82 @@ describe('GET /equipo/gestiones', () => {
   test('un error del servicio llega al manejador de errores', async () => {
     reportes.gestionesDeAsesor.mockRejectedValue(new Error('se cayó la base'));
     const r = await pedir(SUPERVISOR, `equipo/gestiones?asesor_id=8&${RANGO}`);
+    expect(r.status).toBe(500);
+    expect(r.body.success).toBe(false);
+  });
+});
+
+describe('GET /equipo/vencidas', () => {
+  const JEFES = ASESORES.filter(([, , , user]) => ![ASESOR, AGENTE, OTRO_ROL].includes(user));
+  // Un grupo que cada jefe alcanza: el suyo o, si no tiene, el 1 (gerentes y SUPER_ADMIN ven el área 1).
+  const grupoDe = (user) => user.usr_grupo_id || 1;
+
+  test.each(JEFES)('asesor: %s, %s → %i', async (_rol, _cual, estado, user, id) => {
+    const r = await pedir(user, `equipo/vencidas?asesor_id=${id}&grupo_id=${grupoDe(user)}`);
+    expect(r.status).toBe(estado);
+    expect(reportes.vencidasDeAsesor).toHaveBeenCalledTimes(estado === 200 ? 1 : 0);
+    if (estado === 403) expect(r.body).toEqual({ success: false, error: 'FORBIDDEN', message: 'Fuera de tu alcance' });
+  });
+
+  test.each(GRUPOS_POR_ROL)('grupo: %s, %s → %i', async (_rol, _cual, estado, user, id) => {
+    const r = await pedir(user, `equipo/vencidas?asesor_id=${user.usr_id}&grupo_id=${id}`);
+    expect(r.status).toBe(estado);
+    expect(reportes.vencidasDeAsesor).toHaveBeenCalledTimes(estado === 200 ? 1 : 0);
+    if (estado === 200) expect(reportes.vencidasDeAsesor).toHaveBeenCalledWith(user.usr_id, id, { page: 1, limit: 20 });
+    if (estado === 403) expect(r.body).toEqual({ success: false, error: 'FORBIDDEN', message: 'Grupo fuera de tu alcance' });
+    if (estado === 404) expect(r.body).toEqual({ success: false, error: 'NOT_FOUND', message: 'Grupo no encontrado' });
+  });
+
+  test.each([['ASESOR', ASESOR], ['AGENTE_SVC', AGENTE], ['un rol desconocido', OTRO_ROL]])('%s no ve las vencidas de nadie, ni las suyas', async (_n, user) => {
+    for (const id of [7, 8]) {
+      const r = await pedir(user, `equipo/vencidas?asesor_id=${id}&grupo_id=1`);
+      expect(r.status).toBe(403);
+      expect(r.body).toEqual({ success: false, error: 'FORBIDDEN', message: 'Solo SUPERVISOR+ pueden ver el equipo' });
+    }
+    expect(reportes.vencidasDeAsesor).not.toHaveBeenCalled();
+  });
+
+  test.each([3, 13, 1, 99])('JEFE_PAP ve siempre el grupo PAP (pide el %i)', async (id) => {
+    expect((await pedir(JEFE_PAP, `equipo/vencidas?asesor_id=31&grupo_id=${id}`)).status).toBe(200);
+    expect(reportes.vencidasDeAsesor).toHaveBeenCalledWith(31, 3, { page: 1, limit: 20 });
+  });
+
+  test('un asesor inactivo no está entre los accesibles', async () => {
+    M.SvUsuario.findAll.mockResolvedValue([]);
+    expect((await pedir(SUPERVISOR, 'equipo/vencidas?asesor_id=8&grupo_id=1')).status).toBe(403);
+    expect(reportes.vencidasDeAsesor).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['sin asesor_id', 'grupo_id=1'],
+    ['sin grupo_id', 'asesor_id=8'],
+    ['con limit mayor que 50', 'asesor_id=8&grupo_id=1&limit=51'],
+    ['con page 0', 'asesor_id=8&grupo_id=1&page=0'],
+    ['con un asesor que no es número', 'asesor_id=ana&grupo_id=1']
+  ])('%s → 422', async (_n, q) => {
+    const r = await pedir(SUPERVISOR, `equipo/vencidas?${q}`);
+    expect(r.status).toBe(422);
+    expect(r.body.error).toBe('VALIDATION_ERROR');
+    expect(reportes.vencidasDeAsesor).not.toHaveBeenCalled();
+  });
+
+  test('pasa la página y el tamaño pedidos, y responde lo del servicio', async () => {
+    const datos = { hoy: '2026-12-23', total: 45, page: 2, limit: 20, hasMore: true, items: [{ prosp_id: 1 }] };
+    reportes.vencidasDeAsesor.mockResolvedValue(datos);
+    const r = await pedir(SUPERVISOR, 'equipo/vencidas?asesor_id=8&grupo_id=1&page=2&limit=20');
+    expect(r.status).toBe(200);
+    expect(reportes.vencidasDeAsesor).toHaveBeenCalledWith(8, 1, { page: 2, limit: 20 });
+    expect(r.body).toEqual({ success: true, data: datos });
+  });
+
+  test('deja en el log quién consultó, a qué asesor, el grupo y el total', async () => {
+    await pedir(SUPERVISOR, 'equipo/vencidas?asesor_id=8&grupo_id=1');
+    expect(logger.info).toHaveBeenCalledWith('[REPORTE_EQUIPO_VENCIDAS] usr_id=7 asesor_id=8 grupo_id=1 total=3');
+  });
+
+  test('un error del servicio llega al manejador de errores', async () => {
+    reportes.vencidasDeAsesor.mockRejectedValue(new Error('se cayó la base'));
+    const r = await pedir(SUPERVISOR, 'equipo/vencidas?asesor_id=8&grupo_id=1');
     expect(r.status).toBe(500);
     expect(r.body.success).toBe(false);
   });
