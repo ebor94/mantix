@@ -288,4 +288,83 @@ async function gestionesDeAsesor(asesorId, { desde, hasta, page = 1, limit = 20 
   return { desde, hasta, total: n, page, limit, hasMore: page * limit < n, items: filas.map(gestionDeFila) };
 }
 
-module.exports = { dashboardArea, reporteAsesor, reporteEquipo, gestionesDeAsesor };
+// Clientes vencidos de un asesor para el panel del supervisor (spec 2026-12-23). La condición es la
+// del paso 5 de reporteEquipo: el total coincide con el número de la fila. En SQL directo, como
+// gestionesDeAsesor; hoy es la fecha de Colombia (hoyISO), la misma del conteo.
+const CONDICION_VENCIDAS_ASESOR = 'p.prosp_asesor_id = :asesorId AND p.prosp_grupo_id = :grupoId AND p.prosp_activo = 1'
+  + ' AND p.prosp_prox_gestion_fecha < :hoy AND e.estado_es_final = 0';
+
+// Un cliente con la fecha que debía, los días de atraso y su última gestión (o null).
+function vencidaDeFila(x) {
+  return {
+    prosp_id:     Number(x.prosp_id),
+    nombre:       nombreDe(x.persona_nombre, x.persona_apellido) || null,
+    telefono:     x.persona_telefono_principal || null,
+    area_codigo:  x.area_codigo || null,
+    estado:       { estado_nombre: x.estado_nombre, estado_color_hex: x.estado_color_hex },
+    prox_fecha:   x.prox_fecha,
+    prox_hora:    x.prox_hora || null,
+    dias_vencida: Number(x.dias_vencida),
+    ultima_gestion: x.ug_id
+      ? {
+        gest_id:         Number(x.ug_id),
+        gest_fecha_hora: x.ug_fecha_hora,
+        gest_canal:      x.ug_canal,
+        gest_comentario: x.ug_comentario,
+        resultado: x.ug_resultado_nombre
+          ? { resultado_nombre: x.ug_resultado_nombre, resultado_es_positivo: Boolean(Number(x.ug_resultado_es_positivo)) }
+          : null,
+        estadoNuevo: x.ug_estado_nombre
+          ? { estado_nombre: x.ug_estado_nombre, estado_color_hex: x.ug_estado_color_hex }
+          : null
+      }
+      : null
+  };
+}
+
+/** Clientes vencidos de un asesor en un grupo, la más vencida primero, por páginas. */
+async function vencidasDeAsesor(asesorId, grupoId, { page = 1, limit = 20 } = {}) {
+  const hoy = hoyISO();
+  const replacements = { asesorId, grupoId, hoy, limit, offset: (page - 1) * limit };
+  const [{ total }] = await sequelize.query(`
+    SELECT COUNT(*) AS total
+      FROM sv_crm_prospectos p
+      JOIN sv_cfg_estados_gestion e ON e.estado_id = p.prosp_estado_id
+     WHERE ${CONDICION_VENCIDAS_ASESOR}`, { replacements, type: QueryTypes.SELECT });
+  const n = Number(total);
+  // Primero la página (v) y solo para esos clientes la última gestión, la haya hecho quien sea.
+  // La fecha que debía sale como texto: un Date se correría un día al serializarse.
+  const filas = n === 0 ? [] : await sequelize.query(`
+    SELECT v.prosp_id, v.prox_fecha, v.prox_hora, v.dias_vencida, v.estado_nombre, v.estado_color_hex,
+           pe.persona_nombre, pe.persona_apellido, pe.persona_telefono_principal,
+           a.area_codigo,
+           ug.gest_id AS ug_id, ug.gest_fecha_hora AS ug_fecha_hora, ug.gest_canal AS ug_canal,
+           ug.gest_comentario AS ug_comentario,
+           r.resultado_nombre AS ug_resultado_nombre, r.resultado_es_positivo AS ug_resultado_es_positivo,
+           ue.estado_nombre AS ug_estado_nombre, ue.estado_color_hex AS ug_estado_color_hex
+      FROM (
+        SELECT p.prosp_id, p.prosp_persona_id, p.prosp_area_id,
+               DATE_FORMAT(p.prosp_prox_gestion_fecha, '%Y-%m-%d') AS prox_fecha,
+               p.prosp_prox_gestion_hora AS prox_hora,
+               DATEDIFF(:hoy, p.prosp_prox_gestion_fecha) AS dias_vencida,
+               e.estado_nombre, e.estado_color_hex
+          FROM sv_crm_prospectos p
+          JOIN sv_cfg_estados_gestion e ON e.estado_id = p.prosp_estado_id
+         WHERE ${CONDICION_VENCIDAS_ASESOR}
+         ORDER BY p.prosp_prox_gestion_fecha ASC, p.prosp_id ASC
+         LIMIT :limit OFFSET :offset
+      ) v
+      LEFT JOIN sv_crm_personas pe          ON pe.persona_id = v.prosp_persona_id
+      LEFT JOIN sv_cfg_areas_negocio a      ON a.area_id = v.prosp_area_id
+      LEFT JOIN sv_crm_gestiones ug         ON ug.gest_id = (
+             SELECT g2.gest_id FROM sv_crm_gestiones g2
+              WHERE g2.gest_prosp_id = v.prosp_id
+              ORDER BY g2.gest_fecha_hora DESC, g2.gest_id DESC
+              LIMIT 1)
+      LEFT JOIN sv_cfg_resultados_gestion r ON r.resultado_id = ug.gest_resultado_id
+      LEFT JOIN sv_cfg_estados_gestion ue   ON ue.estado_id = ug.gest_estado_nuevo_id
+     ORDER BY v.prox_fecha ASC, v.prosp_id ASC`, { replacements, type: QueryTypes.SELECT });
+  return { hoy, total: n, page, limit, hasMore: page * limit < n, items: filas.map(vencidaDeFila) };
+}
+
+module.exports = { dashboardArea, reporteAsesor, reporteEquipo, gestionesDeAsesor, vencidasDeAsesor };
