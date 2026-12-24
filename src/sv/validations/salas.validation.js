@@ -6,7 +6,7 @@ const ventas = require('./ventas.validation');
 const atender = Joi.object({
   nombre:   Joi.string().trim().max(100).allow('', null),
   telefono: Joi.string().trim().max(40).allow('', null),
-  origen:   Joi.string().valid('ERP', 'H360')   // a quién mostró la pantalla; ver salas.service.atender
+  origen:   Joi.string().valid('ERP', 'ERP_SOLICITANTE', 'H360')   // a quién mostró la pantalla; ver salas.service.atender
 });
 
 const visita = Joi.object({

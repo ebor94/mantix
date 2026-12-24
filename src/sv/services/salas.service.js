@@ -218,6 +218,20 @@ async function revertirSinTapar(t) {
   }
 }
 
+// A quién se atiende al abrir una sala (spec 2026-12-24), en este orden: el
+// contratante de la orden en el ERP (el titular), si tiene nombre; si no, el
+// solicitante del ERP (el bloque SOLICITANTE); si no, el contacto de la asistencia
+// en H360. Cada persona sale entera de una fuente: el teléfono de una no completa a otra.
+function aQuienAtender({ contratante, solicitante }, h) {
+  if (formatearNombre(contratante?.nombre)) {
+    return { nombre: contratante.nombre, telefono: contratante.telefono, origen: 'ERP' };
+  }
+  if (solicitante) {
+    return { nombre: solicitante.nombre, telefono: solicitante.telefono, origen: 'ERP_SOLICITANTE' };
+  }
+  return { nombre: h.contratante_nombre, telefono: h.contratante_telefono, origen: 'H360' };
+}
+
 async function atender(homenajeId, user, body = {}) {
   const cat = await catalogos();
   exigirAsesor(user, cat);
@@ -226,15 +240,9 @@ async function atender(homenajeId, user, body = {}) {
   const existente = await SvSalaContratante.findOne({ where: { sc_homenaje_sala_id: homenajeId } });
   if (existente) return respuestaVinculo(existente.sc_prosp_id, user, false);
 
-  // A quién se atiende (spec 2026-12-09): al contratante de la orden en el ERP (el
-  // cotizante) y, si el ERP no responde o no lo tiene, al contacto de la asistencia
-  // en H360 (el solicitante). Nunca se mezclan: el teléfono del solicitante no
-  // completa al contratante, que es otra persona. Se lee antes de la transacción
-  // para no retener bloqueos mientras el ERP contesta (tope de 10 s).
-  const delErp = await datosServicio.contratanteDe(h.contrato);
-  const aAtender = formatearNombre(delErp?.nombre)
-    ? { nombre: delErp.nombre, telefono: delErp.telefono, origen: 'ERP' }
-    : { nombre: h.contratante_nombre, telefono: h.contratante_telefono, origen: 'H360' };
+  // A quién se atiende: ver aQuienAtender. Se lee antes de la transacción para no
+  // retener bloqueos mientras el ERP contesta (tope de 10 s).
+  const aAtender = aQuienAtender(await datosServicio.personasDe(h.contrato), h);
 
   // Lo escrito en pantalla solo completa a la persona que la pantalla mostró. Si el
   // ERP contesta ahora distinto (falló al cargar la pantalla o al atender), se pide

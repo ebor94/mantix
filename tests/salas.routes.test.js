@@ -86,6 +86,14 @@ describe('rutas /sv/salas', () => {
     expect(salas.atender).toHaveBeenCalledWith(55, ASESOR, { telefono: '3125550101', origen: 'ERP' });
   });
 
+  test('POST atender deja pasar el origen ERP_SOLICITANTE (spec 2026-12-24)', async () => {
+    salas.atender.mockResolvedValue({ prosp_id: 905 });
+    const r = await request(app()).post('/api/sv/salas/homenajes/55/atender')
+      .send({ telefono: '3125550101', origen: 'ERP_SOLICITANTE' });
+    expect(r.status).toBe(200);
+    expect(salas.atender).toHaveBeenCalledWith(55, ASESOR, { telefono: '3125550101', origen: 'ERP_SOLICITANTE' });
+  });
+
   test('POST atender rechaza un origen desconocido', async () => {
     const r = await request(app()).post('/api/sv/salas/homenajes/55/atender').send({ origen: 'OTRO' });
     expect(r.status).toBe(422);
