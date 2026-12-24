@@ -233,25 +233,33 @@ describe('resumenServicios: cómo entrega cada orden', () => {
   })
 })
 
-describe('resumenServicios: contratante de la orden (ficha del prospecto)', () => {
-  test('sin la opción, la consulta no lee el cotizante y la orden no trae contratante', async () => {
+describe('resumenServicios: contratante y solicitante de la orden (spec 2026-12-24)', () => {
+  test('sin la opción, la consulta no lee ni el titular ni el bloque SOLICITANTE', async () => {
     filas = [FILA()]
     const r = await ks.resumenServicios(['42652'])
-    expect(consultas[0].sql).not.toMatch(/cotizante|salas_ordenes so\b|\bct\./)
+    expect(consultas[0].sql).not.toMatch(/cotizante|id_titular|salas_ordenes so\b|\bpe\./)
     expect(r['42652']).not.toHaveProperty('contratante')
+    expect(r['42652']).not.toHaveProperty('solicitante')
   })
 
-  test('con la opción, lee el cotizante de salas_ordenes con las expresiones del R-34', async () => {
-    await ks.resumenServicios(['42652'], { conContratante: true })
+  test('con la opción, el contratante es el titular: el tercero de salas_ordenes.id_titular', async () => {
+    await ks.resumenServicios(['42652'], { conPersonas: true })
     const sql = plano(consultas[0].sql)
-    expect(sql).toMatch(/OUTER APPLY \(SELECT TOP 1 .* FROM salas_ordenes so WHERE so\.orden_servicio = o\.orden_servicio\) ct/)
-    expect(sql).toMatch(/ISNULL\(so\.nombres_cotizante, ''\).*ISNULL\(so\.primer_apellido_cotizante, ''\).*ISNULL\(so\.segundo_apellido_cotizante, ''\)/)
-    expect(sql).toContain("COALESCE(NULLIF(RTRIM(so.telefonos_cotizante), ''), NULLIF(RTRIM(so.telefono_servicio), ''), NULLIF(RTRIM(so.telefonos_reclama), ''), '')")
-    expect(sql).toMatch(/AS destino_lugar, ct\.contratante, ct\.contratante_telefono FROM salas_ordenes_view o/)
+    expect(sql).toMatch(/OUTER APPLY \(SELECT TOP 1 .* FROM salas_ordenes so LEFT JOIN terceros ti ON ti\.compania = so\.compania AND ti\.tercero = so\.id_titular WHERE so\.orden_servicio = o\.orden_servicio\) pe/)
+    expect(sql).toContain('RTRIM(ti.nombre) AS contratante,')
+    expect(sql).toContain('ti.telefonos AS contratante_telefono,')
+  })
+
+  test('con la opción, el solicitante es el bloque SOLICITANTE (*_cotizante) con las expresiones del R-34', async () => {
+    await ks.resumenServicios(['42652'], { conPersonas: true })
+    const sql = plano(consultas[0].sql)
+    expect(sql).toMatch(/ISNULL\(so\.nombres_cotizante, ''\).*ISNULL\(so\.primer_apellido_cotizante, ''\).*ISNULL\(so\.segundo_apellido_cotizante, ''\)\)\)\)\) AS solicitante,/)
+    expect(sql).toContain("COALESCE(NULLIF(RTRIM(so.telefonos_cotizante), ''), NULLIF(RTRIM(so.telefono_servicio), ''), NULLIF(RTRIM(so.telefonos_reclama), ''), ''))) AS solicitante_telefono")
+    expect(sql).toMatch(/AS destino_lugar, pe\.contratante, pe\.contratante_telefono, pe\.solicitante, pe\.solicitante_telefono FROM salas_ordenes_view o/)
   })
 
   test('con la opción el filtro de la orden sigue siendo el último WHERE, y solo lee', async () => {
-    await ks.resumenServicios(['A-1', 'A-2'], { conContratante: true })
+    await ks.resumenServicios(['A-1', 'A-2'], { conPersonas: true })
     const where = whereExterior(consultas[0].sql)
     expect(where).toMatch(/o\.tipo_documento = 50/)
     expect(where).toMatch(/o\.orden_servicio IN \(@p_c0, @p_c1\)/)
@@ -259,19 +267,27 @@ describe('resumenServicios: contratante de la orden (ficha del prospecto)', () =
     expect(nombresEnSql(consultas[0].sql)).toEqual(nombresAtados(consultas[0].params))
   })
 
-  test('entrega el contratante con los espacios colapsados', async () => {
-    filas = [FILA({ contratante: 'MARTA  GOMEZ RUIZ ', contratante_telefono: ' 3001234567 ' })]
-    const r = await ks.resumenServicios(['42652'], { conContratante: true })
-    expect(r['42652'].contratante).toEqual({ nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' })
+  test('entrega el contratante y el solicitante recortados y con los espacios colapsados', async () => {
+    filas = [FILA({
+      contratante: 'GOMEZ  RUIZ MARTA ', contratante_telefono: ' 3001234567 ',
+      solicitante: ' ANA  PEREZ ', solicitante_telefono: ' 3112223344  3005556677 '
+    })]
+    const r = await ks.resumenServicios(['42652'], { conPersonas: true })
+    expect(r['42652'].contratante).toEqual({ nombre: 'GOMEZ RUIZ MARTA', telefono: '3001234567' })
+    expect(r['42652'].solicitante).toEqual({ nombre: 'ANA PEREZ', telefono: '3112223344  3005556677' })
     expect(r['42652'].convenio).toBe('COOMEVA')
   })
 
-  test('sin nombre ni teléfono el contratante es null; con uno solo conserva ese', async () => {
-    filas = [FILA({ orden_servicio: 'A', contratante: '  ', contratante_telefono: '' }),
-             FILA({ orden_servicio: 'B', contratante: null, contratante_telefono: '3001234567' })]
-    const r = await ks.resumenServicios(['A', 'B'], { conContratante: true })
+  test('sin nombre ni teléfono cada persona es null; con uno solo conserva ese', async () => {
+    filas = [
+      FILA({ orden_servicio: 'A', contratante: null, contratante_telefono: null, solicitante: '  ', solicitante_telefono: '' }),
+      FILA({ orden_servicio: 'B', contratante: null, contratante_telefono: '3001234567', solicitante: 'ANA PEREZ', solicitante_telefono: null })
+    ]
+    const r = await ks.resumenServicios(['A', 'B'], { conPersonas: true })
     expect(r.A.contratante).toBeNull()
+    expect(r.A.solicitante).toBeNull()
     expect(r.B.contratante).toEqual({ nombre: null, telefono: '3001234567' })
+    expect(r.B.solicitante).toEqual({ nombre: 'ANA PEREZ', telefono: null })
   })
 })
 
@@ -280,7 +296,7 @@ describe('resumenServicios: ser querido (spec 2026-12-09)', () => {
     await ks.resumenServicios(['A-1'])
     expect(plano(consultas[0].sql)).toContain(`${NOMBRE_FALLECIDO} AS ser_querido`)
     consultas.length = 0
-    await ks.resumenServicios(['A-1'], { conContratante: true })
+    await ks.resumenServicios(['A-1'], { conPersonas: true })
     expect(plano(consultas[0].sql)).toContain(`${NOMBRE_FALLECIDO} AS ser_querido`)
     consultas.length = 0
     await ks.ordenesDelRango('2026-11-04', '2026-11-05')

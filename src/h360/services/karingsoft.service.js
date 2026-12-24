@@ -763,31 +763,38 @@ function contratosValidos(contratos) {
   return [...vistos]
 }
 
-/* El contratante de la orden: el cotizante de salas_ordenes, con las mismas
-   expresiones de la cabecera del R-34 (CONSULTA_R34_CABECERA), que en producción
-   ya se comprobó contra el formato impreso. Como el R-34, toma la primera fila
-   del contrato. Lo piden la ficha del prospecto (spec 2026-12-01) y la pantalla
-   de salas, también al atender (spec 2026-12-09). Sin la opción la consulta
-   no lo lee. */
-const CONTRATANTE_COLUMNAS = `,
-       ct.contratante, ct.contratante_telefono`
-const CONTRATANTE_APPLY = `
+/* Quiénes de la orden (spec 2026-12-24), con la primera fila del contrato en
+   salas_ordenes, como el R-34:
+   - el contratante es el TITULAR: el tercero de salas_ordenes.id_titular, con su
+     nombre y sus teléfonos de terceros. Es el mismo JOIN de la orden de parque,
+     que sale de la consulta que pasó el usuario. Los teléfonos salen crudos, como
+     en la orden de parque, y se recortan en armarResumen;
+   - el solicitante es el bloque SOLICITANTE de la orden en KaringSoft: los campos
+     *_cotizante, con las mismas expresiones de la cabecera del R-34.
+   Lo piden la ficha del prospecto y la pantalla de salas, también al atender. Sin
+   la opción la consulta no lee ninguno de los dos. */
+const PERSONAS_COLUMNAS = `,
+       pe.contratante, pe.contratante_telefono, pe.solicitante, pe.solicitante_telefono`
+const PERSONAS_APPLY = `
   OUTER APPLY (SELECT TOP 1
+                 RTRIM(ti.nombre) AS contratante,
+                 ti.telefonos AS contratante_telefono,
                  LTRIM(RTRIM(
                    LTRIM(RTRIM(ISNULL(so.nombres_cotizante, ''))) + ' ' +
                    LTRIM(RTRIM(ISNULL(so.primer_apellido_cotizante, ''))) + ' ' +
-                   LTRIM(RTRIM(ISNULL(so.segundo_apellido_cotizante, ''))))) AS contratante,
+                   LTRIM(RTRIM(ISNULL(so.segundo_apellido_cotizante, ''))))) AS solicitante,
                  LTRIM(RTRIM(COALESCE(NULLIF(RTRIM(so.telefonos_cotizante), ''),
                                       NULLIF(RTRIM(so.telefono_servicio), ''),
-                                      NULLIF(RTRIM(so.telefonos_reclama), ''), ''))) AS contratante_telefono
+                                      NULLIF(RTRIM(so.telefonos_reclama), ''), ''))) AS solicitante_telefono
                  FROM salas_ordenes so
-                WHERE so.orden_servicio = o.orden_servicio) ct`
+                 LEFT JOIN terceros ti ON ti.compania = so.compania AND ti.tercero = so.id_titular
+                WHERE so.orden_servicio = o.orden_servicio) pe`
 
 /* La orden (tipo_documento 50) de cada contrato, con su primera exequia (el
    servicio 170, como en el R-34) y el servicio de destino final elegido como
    en la licencia de inhumación. Las fechas salen como texto: un Date se
    serializaría en UTC y en Bogotá caería el día anterior. */
-function consultaResumen(parametros, conContratante = false) {
+function consultaResumen(parametros, conPersonas = false) {
   return `
 SELECT o.orden_servicio,
        RTRIM(o.descripcion_tipos_servicio)       AS tipo_servicio,
@@ -800,7 +807,7 @@ SELECT o.orden_servicio,
        LTRIM(RTRIM(CASE WHEN CHARINDEX('-', ex.observacion) > 0
                         THEN LEFT(ex.observacion, CHARINDEX('-', ex.observacion) - 1)
                         ELSE ex.observacion END)) AS exequia_hora_cruda,
-       RTRIM(${LUGAR_DESTINO_FINAL}) AS destino_lugar${conContratante ? CONTRATANTE_COLUMNAS : ''}
+       RTRIM(${LUGAR_DESTINO_FINAL}) AS destino_lugar${conPersonas ? PERSONAS_COLUMNAS : ''}
   FROM salas_ordenes_view o
   OUTER APPLY (SELECT TOP 1 d.fecha, d.observacion, RTRIM(t.nombre) AS tercero_nombre
                  FROM salas_ordenes_detalle d
@@ -813,12 +820,21 @@ SELECT o.orden_servicio,
                  LEFT JOIN terceros t ON t.compania = 1 AND CAST(t.tercero AS varchar(30)) = d.tercero
                 WHERE d.orden_servicio = o.orden_servicio
                   AND s.servicio_categoria = 4 AND d.servicio <> '104'
-                ORDER BY CASE WHEN t.nombre IS NOT NULL THEN 0 ELSE 1 END, d.contador) df${conContratante ? CONTRATANTE_APPLY : ''}
+                ORDER BY CASE WHEN t.nombre IS NOT NULL THEN 0 ELSE 1 END, d.contador) df${conPersonas ? PERSONAS_APPLY : ''}
  WHERE o.tipo_documento = 50
    AND o.orden_servicio IN (${parametros})`
 }
 
-function armarResumen(fila, conContratante = false) {
+/* Una persona de la orden como { nombre, telefono }: recortados y el nombre con
+   los espacios repetidos reducidos a uno (sin segundo apellido quedan dos en
+   medio); null si los dos quedan vacíos. */
+function personaDe(nombre, telefono) {
+  const n = textoONull(String(nombre ?? '').replace(/\s+/g, ' '))
+  const t = textoONull(telefono)
+  return n || t ? { nombre: n, telefono: t } : null
+}
+
+function armarResumen(fila, conPersonas = false) {
   const codigo = textoONull(fila.destino_codigo)
   const tipo = codigo ? (DESTINO_FINAL[codigo] || codigo) : null
   const lugar = textoONull(fila.destino_lugar)
@@ -836,11 +852,9 @@ function armarResumen(fila, conContratante = false) {
     // Sin segundo apellido quedan dos espacios en medio del nombre.
     ser_querido:   textoONull(String(fila.ser_querido ?? '').replace(/\s+/g, ' ')),
   }
-  if (conContratante) {
-    // Sin segundo apellido quedan dos espacios en medio del nombre (como en el R-34).
-    const nombre = textoONull(String(fila.contratante ?? '').replace(/\s+/g, ' '))
-    const telefono = textoONull(fila.contratante_telefono)
-    resumen.contratante = nombre || telefono ? { nombre, telefono } : null
+  if (conPersonas) {
+    resumen.contratante = personaDe(fila.contratante, fila.contratante_telefono)
+    resumen.solicitante = personaDe(fila.solicitante, fila.solicitante_telefono)
   }
   return resumen
 }
@@ -857,10 +871,11 @@ function armarResumen(fila, conContratante = false) {
  * Cada orden trae ser_querido: el nombre del fallecido con la misma expresión
  * de la pantalla de duelo (NOMBRE_SQL), o null (spec 2026-12-09).
  *
- * Con { conContratante: true } (ficha del prospecto y salas) cada
- * orden trae además contratante: { nombre, telefono } o null.
+ * Con { conPersonas: true } (ficha del prospecto y salas) cada orden trae además
+ * contratante (el titular) y solicitante (el bloque SOLICITANTE), cada uno
+ * { nombre, telefono } o null (spec 2026-12-24).
  */
-async function resumenServicios(contratos, { conContratante = false } = {}) {
+async function resumenServicios(contratos, { conPersonas = false } = {}) {
   const validos = contratosValidos(contratos)
   if (!validos.length) return {}
   if (validos.length > TOPE_RESUMEN)
@@ -870,13 +885,13 @@ async function resumenServicios(contratos, { conContratante = false } = {}) {
   validos.forEach((c, i) => p.texto(`p_c${i}`, 'contrato', MAX_CONTRATO, c))
   const pool = await obtenerPool()
   const r = await p.atarA(pool.request())
-    .query(consultaResumen(validos.map((_, i) => `@p_c${i}`).join(', '), conContratante))
+    .query(consultaResumen(validos.map((_, i) => `@p_c${i}`).join(', '), conPersonas))
 
   const resumen = {}
   for (const fila of r.recordset) {
     const contrato = String(fila.orden_servicio ?? '').trim()
     if (!contrato || resumen[contrato]) continue      // dos filas del mismo contrato: vale la primera
-    resumen[contrato] = armarResumen(fila, conContratante)
+    resumen[contrato] = armarResumen(fila, conPersonas)
   }
   return resumen
 }
