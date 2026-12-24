@@ -333,6 +333,16 @@ describe('datosServicio.deContrato', () => {
     expect(r.solicitante).toEqual({ nombre: 'LUZ PEREZ', telefono: '3205556677' });
   });
 
+  test('un solicitante del ERP sin nombre no cuenta: gana el contacto de H360 entero (spec 2026-12-24 ajuste final)', async () => {
+    ks.resumenServicios.mockResolvedValue({
+      42662: ORDEN({ contratante: CONTRATANTE, solicitante: { nombre: null, telefono: '3205556677' } })
+    });
+    repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: 'ANA RUIZ', telefono_contacto: '3001112233' });
+    const r = await datosServicio.deContrato('42662');
+    expect(r.contratante).toEqual(CONTRATANTE);
+    expect(r.solicitante).toEqual({ nombre: 'ANA RUIZ', telefono: '3001112233' });
+  });
+
   test('el solicitante sale aunque el ERP no conozca la orden o falle', async () => {
     repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: 'ANA RUIZ', telefono_contacto: null });
     const noConoce = await datosServicio.deContrato('42662');

@@ -544,6 +544,13 @@ describe('atender', () => {
       expect(lineaLog()).toMatch(/ origen=ERP_SOLICITANTE$/);
     });
 
+    test('solicitante del ERP sin nombre no cuenta: atiende al contacto de H360 aunque el ERP tenga teléfono (spec 2026-12-24 ajuste final)', async () => {
+      datosServicio.personasDe.mockResolvedValue({ contratante: null, solicitante: { nombre: null, telefono: '3205556677' } });
+      await salas.atender(55, ASESOR, {});
+      expect(personas.crear).toHaveBeenCalledWith({ persona_nombre: 'Marta Gomez', persona_telefono_principal: '3001234567' });
+      expect(lineaLog()).toMatch(/ origen=H360$/);
+    });
+
     test('con contratante y solicitante en el ERP atiende al contratante', async () => {
       datosServicio.personasDe.mockResolvedValue({
         contratante: { nombre: 'JUAN RUIZ', telefono: '3109876543' },

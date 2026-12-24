@@ -127,12 +127,19 @@ function solicitanteDe(fila) {
   return nombre || telefono ? { nombre, telefono } : null;
 }
 
+// El solicitante del ERP cuenta solo si tiene nombre, igual que el contratante: un
+// teléfono suelto puede venir de telefono_servicio o telefonos_reclama (spec 2026-12-24).
+function conNombre(persona) {
+  return persona?.nombre ? persona : null;
+}
+
 /**
  * Datos del servicio de la orden que el asesor anotó en el prospecto, con las
  * mismas reglas que las tarjetas de salas, y quiénes (spec 2026-12-24): el ser
  * querido y el contratante (el titular) de la orden en el ERP, y el solicitante:
- * el bloque SOLICITANTE de la orden en el ERP o, si el ERP no lo tiene, no
- * responde o no conoce la orden, el contacto de la asistencia en H360. Cada
+ * el bloque SOLICITANTE de la orden en el ERP si tiene nombre o, si no, si el ERP
+ * no lo tiene con nombre, no responde o no conoce la orden, el contacto de la
+ * asistencia en H360. Cada
  * persona sale entera de una sola fuente. `contrato` llega limpio
  * (utils/ordenServicio). `encontrada` dice si el ERP conoce la orden; es null
  * cuando el ERP no respondió.
@@ -150,7 +157,7 @@ async function deContrato(contrato) {
     servicio: servicioDe(orden, exequias.map(exequiaH360)),
     ser_querido: orden?.ser_querido ?? null,
     contratante: orden?.contratante ?? null,
-    solicitante: orden?.solicitante ?? solicitanteDe(contacto)
+    solicitante: conNombre(orden?.solicitante) ?? solicitanteDe(contacto)
   };
 }
 

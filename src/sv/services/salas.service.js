@@ -220,13 +220,14 @@ async function revertirSinTapar(t) {
 
 // A quién se atiende al abrir una sala (spec 2026-12-24), en este orden: el
 // contratante de la orden en el ERP (el titular), si tiene nombre; si no, el
-// solicitante del ERP (el bloque SOLICITANTE); si no, el contacto de la asistencia
-// en H360. Cada persona sale entera de una fuente: el teléfono de una no completa a otra.
+// solicitante del ERP (el bloque SOLICITANTE), también solo si tiene nombre; si no,
+// el contacto de la asistencia en H360. Cada persona sale entera de una fuente: el
+// teléfono de una no completa a otra, y un teléfono suelto del ERP no tapa a H360.
 function aQuienAtender({ contratante, solicitante }, h) {
   if (formatearNombre(contratante?.nombre)) {
     return { nombre: contratante.nombre, telefono: contratante.telefono, origen: 'ERP' };
   }
-  if (solicitante) {
+  if (formatearNombre(solicitante?.nombre)) {
     return { nombre: solicitante.nombre, telefono: solicitante.telefono, origen: 'ERP_SOLICITANTE' };
   }
   return { nombre: h.contratante_nombre, telefono: h.contratante_telefono, origen: 'H360' };
