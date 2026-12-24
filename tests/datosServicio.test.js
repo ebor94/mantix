@@ -14,7 +14,7 @@ const datosServicio = require('../src/sv/services/datosServicio');
 const ERP_ERROR = 'No se pudieron leer los datos del ERP.';
 const VACIO = {
   tipo_servicio: null, convenio: null, destino_final: null, observaciones: null, exequias: [],
-  ser_querido: null, contratante: null
+  ser_querido: null, contratante: null, solicitante: null
 };
 const H = (id, extra = {}) => ({ id, asistencia_id: id * 10, contrato: `C-${id}`, ...extra });
 const ORDEN = (extra = {}) => ({
@@ -49,19 +49,25 @@ describe('datosServicio.armar', () => {
       tipo_servicio: 'PLAN EXEQUIAL', convenio: 'COOMEVA',
       destino_final: { tipo: 'Inhumación', lugar: 'JARDINES LOS OLIVOS' },
       observaciones: 'Llegan a las 3', exequias: [],
-      ser_querido: null, contratante: null
+      ser_querido: null, contratante: null, solicitante: null
     });
   });
 
-  test('cada homenaje trae el ser querido y el contratante de su orden (spec 2026-12-09)', async () => {
+  test('cada homenaje trae el ser querido, el contratante y el solicitante de su orden (spec 2026-12-24)', async () => {
     ks.resumenServicios.mockResolvedValue({
-      'C-55': ORDEN({ ser_querido: 'PEREZ GOMEZ LUIS', contratante: { nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' } })
+      'C-55': ORDEN({
+        ser_querido: 'PEREZ GOMEZ LUIS',
+        contratante: { nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' },
+        solicitante: { nombre: 'ANA RUIZ', telefono: '3001112233' }
+      })
     });
     const r = await datosServicio.armar([H(55), H(56, { contrato: 'C-OTRO' })]);
     expect(r.servicios[55].ser_querido).toBe('PEREZ GOMEZ LUIS');
     expect(r.servicios[55].contratante).toEqual({ nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' });
+    expect(r.servicios[55].solicitante).toEqual({ nombre: 'ANA RUIZ', telefono: '3001112233' });
     expect(r.servicios[56].ser_querido).toBeNull();
     expect(r.servicios[56].contratante).toBeNull();
+    expect(r.servicios[56].solicitante).toBeNull();
   });
 
   test('las exequias de H360 van primero, en su orden, y la del ERP no se agrega', async () => {
@@ -104,7 +110,7 @@ describe('datosServicio.armar', () => {
       H(58, { asistencia_id: 580, contrato: '  ' })
     ]);
     expect(repo.exequiasDe).toHaveBeenCalledWith([550, 580]);
-    expect(ks.resumenServicios).toHaveBeenCalledWith(['C-55'], { conContratante: true });
+    expect(ks.resumenServicios).toHaveBeenCalledWith(['C-55'], { conPersonas: true });
     expect(r.servicios[55].convenio).toBe('COOMEVA');
     expect(r.servicios[57]).toEqual(VACIO);
   });
@@ -201,7 +207,7 @@ describe('datosServicio.deContrato', () => {
   test('orden conocida: datos del ERP, contratante y encontrada', async () => {
     ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ contratante: CONTRATANTE }) });
     const r = await datosServicio.deContrato('42662');
-    expect(ks.resumenServicios).toHaveBeenCalledWith(['42662'], { conContratante: true });
+    expect(ks.resumenServicios).toHaveBeenCalledWith(['42662'], { conPersonas: true });
     expect(r).toEqual({
       erp_error: null,
       encontrada: true,
@@ -307,14 +313,24 @@ describe('datosServicio.deContrato', () => {
     expect(r.contratante).toEqual(CONTRATANTE);
   });
 
-  test('ser querido del ERP y solicitante de la asistencia de H360 (spec 2026-12-22)', async () => {
-    ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ ser_querido: 'PEREZ GOMEZ LUIS', contratante: CONTRATANTE }) });
+  test('sin solicitante en el ERP, el solicitante es el contacto de la asistencia de H360', async () => {
+    ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ ser_querido: 'PEREZ GOMEZ LUIS', contratante: CONTRATANTE, solicitante: null }) });
     repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: '  ANA   RUIZ ', telefono_contacto: ' 3001112233 ' });
     const r = await datosServicio.deContrato('42662');
     expect(repo.solicitanteDeContrato).toHaveBeenCalledWith('42662');
     expect(r.ser_querido).toBe('PEREZ GOMEZ LUIS');
     expect(r.contratante).toEqual(CONTRATANTE);
     expect(r.solicitante).toEqual({ nombre: 'ANA RUIZ', telefono: '3001112233' });
+  });
+
+  test('el solicitante del ERP va antes que el contacto de H360 (spec 2026-12-24)', async () => {
+    ks.resumenServicios.mockResolvedValue({
+      42662: ORDEN({ contratante: CONTRATANTE, solicitante: { nombre: 'LUZ PEREZ', telefono: '3205556677' } })
+    });
+    repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: 'ANA RUIZ', telefono_contacto: '3001112233' });
+    const r = await datosServicio.deContrato('42662');
+    expect(r.contratante).toEqual(CONTRATANTE);
+    expect(r.solicitante).toEqual({ nombre: 'LUZ PEREZ', telefono: '3205556677' });
   });
 
   test('el solicitante sale aunque el ERP no conozca la orden o falle', async () => {
@@ -345,68 +361,74 @@ describe('datosServicio.deContrato', () => {
   });
 
   test('el log no lleva el ser querido ni el solicitante', async () => {
-    ks.resumenServicios.mockResolvedValue({ 42662: ORDEN({ ser_querido: 'PEREZ GOMEZ LUIS', contratante: CONTRATANTE }) });
+    ks.resumenServicios.mockResolvedValue({
+      42662: ORDEN({ ser_querido: 'PEREZ GOMEZ LUIS', contratante: CONTRATANTE, solicitante: { nombre: 'LUZ PEREZ', telefono: '3205556677' } })
+    });
     repo.solicitanteDeContrato.mockResolvedValue({ nombre_contacto: 'ANA RUIZ', telefono_contacto: '3001112233' });
     await datosServicio.deContrato('42662');
     const todo = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
-    expect(todo).not.toMatch(/PEREZ|ANA RUIZ|3001112233/);
+    expect(todo).not.toMatch(/PEREZ|ANA RUIZ|3001112233|3205556677/);
   });
 });
 
-describe('datosServicio.contratanteDe (spec 2026-12-09)', () => {
+describe('datosServicio.personasDe (spec 2026-12-24)', () => {
   const CONTRATANTE = { nombre: 'MARTA GOMEZ RUIZ', telefono: '3001234567' };
+  const SOLICITANTE = { nombre: 'LUZ PEREZ', telefono: '3205556677' };
+  const NINGUNO = { contratante: null, solicitante: null };
 
-  test('devuelve el contratante de la orden y pide el resumen con el contratante', async () => {
-    ks.resumenServicios.mockResolvedValue({ 'C-9': ORDEN({ contratante: CONTRATANTE }) });
-    expect(await datosServicio.contratanteDe(' C-9 ')).toEqual(CONTRATANTE);
-    expect(ks.resumenServicios).toHaveBeenCalledWith(['C-9'], { conContratante: true });
+  test('devuelve el contratante y el solicitante de la orden y pide el resumen con las personas', async () => {
+    ks.resumenServicios.mockResolvedValue({ 'C-9': ORDEN({ contratante: CONTRATANTE, solicitante: SOLICITANTE }) });
+    expect(await datosServicio.personasDe(' C-9 ')).toEqual({ contratante: CONTRATANTE, solicitante: SOLICITANTE });
+    expect(ks.resumenServicios).toHaveBeenCalledWith(['C-9'], { conPersonas: true });
     expect(logger.info).toHaveBeenCalledWith(expect.stringMatching(/^\[SALA_ATENDER\] erp n=1 ms=\d+$/));
   });
 
-  test('orden sin contratante o que el ERP no conoce: null', async () => {
+  test('orden sin personas o que el ERP no conoce: las dos en null', async () => {
     ks.resumenServicios
-      .mockResolvedValueOnce({ 'C-9': ORDEN({ contratante: null }) })
+      .mockResolvedValueOnce({ 'C-9': ORDEN({ contratante: null, solicitante: null }) })
+      .mockResolvedValueOnce({ 'C-9': ORDEN() })
       .mockResolvedValueOnce({});
-    expect(await datosServicio.contratanteDe('C-9')).toBeNull();
-    expect(await datosServicio.contratanteDe('C-9')).toBeNull();
+    expect(await datosServicio.personasDe('C-9')).toEqual(NINGUNO);
+    expect(await datosServicio.personasDe('C-9')).toEqual(NINGUNO);
+    expect(await datosServicio.personasDe('C-9')).toEqual(NINGUNO);
   });
 
-  test.each([[null], [undefined], [''], ['   ']])('sin contrato (%p) devuelve null sin leer el ERP', async (contrato) => {
-    expect(await datosServicio.contratanteDe(contrato)).toBeNull();
+  test.each([[null], [undefined], [''], ['   ']])('sin contrato (%p) devuelve las dos en null sin leer el ERP', async (contrato) => {
+    expect(await datosServicio.personasDe(contrato)).toEqual(NINGUNO);
     expect(ks.resumenServicios).not.toHaveBeenCalled();
   });
 
-  test('con el ERP sin configurar devuelve null y avisa con su etiqueta', async () => {
+  test('con el ERP sin configurar devuelve las dos en null y avisa con su etiqueta', async () => {
     ks.configurado.mockReturnValue(false);
-    expect(await datosServicio.contratanteDe('C-9')).toBeNull();
+    expect(await datosServicio.personasDe('C-9')).toEqual(NINGUNO);
     expect(ks.resumenServicios).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/^\[SALA_ATENDER\] el ERP no está configurado/));
   });
 
-  test('si el ERP falla devuelve null sin lanzar', async () => {
+  test('si el ERP falla devuelve las dos en null sin lanzar', async () => {
     ks.resumenServicios.mockRejectedValue(new Error('Failed to connect to x:1433 in 15000ms'));
-    expect(await datosServicio.contratanteDe('C-9')).toBeNull();
+    expect(await datosServicio.personasDe('C-9')).toEqual(NINGUNO);
     expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/^\[SALA_ATENDER\] no se pudieron leer los datos del ERP: /));
   });
 
-  test('si el ERP no responde en 10 s devuelve null', async () => {
+  test('si el ERP no responde en 10 s devuelve las dos en null', async () => {
     jest.useFakeTimers();
     try {
       ks.resumenServicios.mockReturnValue(new Promise(() => {}));
-      const pendiente = datosServicio.contratanteDe('C-9');
+      const pendiente = datosServicio.personasDe('C-9');
       await jest.advanceTimersByTimeAsync(10000);
-      expect(await pendiente).toBeNull();
+      expect(await pendiente).toEqual(NINGUNO);
       expect(logger.error).toHaveBeenCalledWith('[SALA_ATENDER] el ERP no respondió en 10 s');
     } finally {
       jest.useRealTimers();
     }
   });
 
-  test('el log no lleva el contratante', async () => {
-    ks.resumenServicios.mockResolvedValue({ 'C-9': ORDEN({ contratante: CONTRATANTE }) });
-    await datosServicio.contratanteDe('C-9');
+  test('el log no lleva el contratante ni el solicitante', async () => {
+    ks.resumenServicios.mockResolvedValue({ 'C-9': ORDEN({ contratante: CONTRATANTE, solicitante: SOLICITANTE }) });
+    await datosServicio.personasDe('C-9');
     const todo = JSON.stringify([logger.info.mock.calls, logger.warn.mock.calls, logger.error.mock.calls]);
-    expect(todo).not.toMatch(/MARTA|3001234567/);
+    expect(todo).not.toMatch(/MARTA|LUZ|3001234567|3205556677/);
   });
 });
 
